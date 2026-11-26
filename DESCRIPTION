@@ -1,6 +1,6 @@
 Package: StructuralModelTester
 Title: Visual Structural Model Tester
-Version: 0.2.13
+Version: 0.2.14
 Authors@R: person("Baptiste Jacquet", email = "contact@bjacquet.fr", role = c("aut", "cre"))
 Description: Shiny workbench for path / SEM models: draw confirmatory,
     exploratory, fixed, measurement, and interaction links on a canvas; fit with
@@ -25,7 +25,9 @@ Imports:
     DT,
     lme4,
     lmerTest,
-    emmeans
+    emmeans,
+    glmmTMB,
+    ordinal
 Suggests:
     shinytest2,
     testthat (>= 3.0.0),

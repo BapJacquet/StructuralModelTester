@@ -1640,6 +1640,9 @@ smt_server <- function(input, output, session) {
       "inspector_node_label",
       "inspector_map_column",
       "dv_transform",
+      "dv_transform_min",
+      "dv_transform_max",
+      "dv_outcome_family",
       "dv_repeated_measures",
       "dv_cluster_column",
       "dv_rm_slopes",
@@ -2914,6 +2917,38 @@ smt_server <- function(input, output, session) {
       status(sprintf("Mapped '%s' via smt_cmd.", nid))
       return(list(ok = TRUE, message = "mapped", id = nid, column = col))
     }
+    if (identical(action, "set_outcome_family")) {
+      st <- state()
+      nid <- smt_cmd_resolve_node(st, smt_cmd_arg(args, "id", smt_cmd_arg(args, "node")))
+      if (is.na(nid)) stop("set_outcome_family: unknown id/label.", call. = FALSE)
+      fam <- as.character(smt_cmd_arg(args, "family", "auto")[[1]])
+      st <- set_node_outcome_family(st, nid, fam)
+      state(clear_fit_results(st))
+      if (!is.null(last_result())) last_result(NULL)
+      status(sprintf("Set %s outcome_family=%s via smt_cmd.", nid, fam))
+      return(list(ok = TRUE, message = "outcome family set", id = nid, family = fam))
+    }
+    if (identical(action, "set_dv_transform")) {
+      st <- state()
+      nid <- smt_cmd_resolve_node(st, smt_cmd_arg(args, "id", smt_cmd_arg(args, "node")))
+      if (is.na(nid)) stop("set_dv_transform: unknown id/label.", call. = FALSE)
+      tr <- as.character(smt_cmd_arg(args, "transform", "none")[[1]])
+      lo <- smt_cmd_arg(args, "min", NULL)
+      hi <- smt_cmd_arg(args, "max", NULL)
+      st <- set_node_dv_transform(
+        st, nid, transform = tr,
+        min = if (is.null(lo)) NULL else suppressWarnings(as.numeric(lo)[[1]]),
+        max = if (is.null(hi)) NULL else suppressWarnings(as.numeric(hi)[[1]])
+      )
+      state(clear_fit_results(st))
+      if (!is.null(last_result())) last_result(NULL)
+      status(sprintf("Set %s dv_transform=%s via smt_cmd.", nid, tr))
+      return(list(
+        ok = TRUE, message = "dv transform set", id = nid,
+        transform = node_dv_transform(state(), nid),
+        bounds = node_dv_transform_bounds(state(), nid)
+      ))
+    }
     if (identical(action, "set_sim_var_kind")) {
       st <- state()
       nid <- smt_cmd_resolve_node(st, smt_cmd_arg(args, "id", smt_cmd_arg(args, "node")))
@@ -3361,6 +3396,42 @@ smt_server <- function(input, output, session) {
     }
     if (identical(node_dv_transform(state(), dv), tr)) return()
     st <- set_node_dv_transform(state(), dv, tr)
+    state(clear_fit_results(st))
+    if (!is.null(last_result())) last_result(NULL)
+  }, ignoreInit = TRUE, ignoreNULL = TRUE)
+
+  shiny::observeEvent(c(input$dv_transform_min, input$dv_transform_max), {
+    if (!inspector_writes_allowed()) return()
+    dv <- selected_dv_id()
+    if (is.null(dv)) return()
+    tr <- node_dv_transform(state(), dv)
+    if (!tr %in% c("unit01", "unit01_open")) return()
+    lo <- suppressWarnings(as.numeric(input$dv_transform_min))
+    hi <- suppressWarnings(as.numeric(input$dv_transform_max))
+    cur <- node_dv_transform_bounds(state(), dv)
+    same_lo <- (is.na(cur$min) && (length(lo) == 0L || is.na(lo))) ||
+      (is.finite(cur$min) && is.finite(lo) && identical(cur$min, lo))
+    same_hi <- (is.na(cur$max) && (length(hi) == 0L || is.na(hi))) ||
+      (is.finite(cur$max) && is.finite(hi) && identical(cur$max, hi))
+    if (same_lo && same_hi) return()
+    st <- set_node_dv_transform(
+      state(), dv, transform = tr,
+      min = if (length(lo) && is.finite(lo)) lo else NA_real_,
+      max = if (length(hi) && is.finite(hi)) hi else NA_real_
+    )
+    state(clear_fit_results(st))
+    if (!is.null(last_result())) last_result(NULL)
+  }, ignoreInit = TRUE)
+
+  shiny::observeEvent(input$dv_outcome_family, {
+    if (!inspector_writes_allowed()) return()
+    if (is.null(input$dv_outcome_family)) return()
+    dv <- selected_dv_id()
+    if (is.null(dv)) return()
+    fam <- as.character(input$dv_outcome_family %||% "auto")
+    if (!fam %in% unname(outcome_family_choices())) return()
+    if (identical(node_outcome_family(state(), dv), fam)) return()
+    st <- set_node_outcome_family(state(), dv, fam)
     state(clear_fit_results(st))
     if (!is.null(last_result())) last_result(NULL)
   }, ignoreInit = TRUE, ignoreNULL = TRUE)
@@ -4041,6 +4112,9 @@ smt_server <- function(input, output, session) {
         }
         rm <- node_repeated_measures(st, dv)
         y_tr <- node_dv_transform(st, dv)
+        y_bounds <- node_dv_transform_bounds(st, dv)
+        y_fam <- node_outcome_family(st, dv)
+        y_fam_resolved <- resolve_outcome_family(st, dat, dv)
         cluster_choices <- if (!is.null(dat)) names(dat) else character()
         cluster_sel <- if (!is.na(rm$cluster) && nzchar(rm$cluster) &&
                              rm$cluster %in% cluster_choices) {
@@ -4071,6 +4145,18 @@ smt_server <- function(input, output, session) {
           node_sim_var_kind(st, dv, data = NULL)
         }
         can_transform <- identical(y_kind, "continuous") && !isTRUE(latents)
+        show_unit_bounds <- can_transform && y_tr %in% c("unit01", "unit01_open")
+        # Outcome model: continuous → auto/gaussian/beta; ordered multi → auto/ordinal;
+        # binary stays binomial (auto).
+        fam_choices <- outcome_family_choices()
+        if (identical(y_kind, "binary")) {
+          fam_choices <- fam_choices[fam_choices %in% c("auto", "binomial")]
+        } else if (identical(y_kind, "categorical")) {
+          fam_choices <- fam_choices[fam_choices %in% c("auto", "ordinal", "binomial")]
+        } else if (identical(y_kind, "continuous")) {
+          fam_choices <- fam_choices[fam_choices %in% c("auto", "gaussian", "beta")]
+        }
+        if (!y_fam %in% unname(fam_choices)) y_fam <- "auto"
         eq_html <- NULL
         fits_dv <- dv_result_fits(res, dv)
         if (length(fits_dv)) {
@@ -4090,13 +4176,51 @@ smt_server <- function(input, output, session) {
             node_rename_inspector_ui(st, nid),
             map_ui,
             node_sim_resid_ui(st, dv),
+            shiny::selectInput(
+              "dv_outcome_family",
+              label = smt_label_with_help("Outcome model", "outcome_family"),
+              choices = fam_choices,
+              selected = y_fam,
+              width = "100%"
+            ),
+            if (!identical(y_fam, "auto")) {
+              shiny::helpText(sprintf("Resolved engine family: %s.", y_fam_resolved))
+            },
             if (can_transform) {
-              shiny::selectInput(
-                "dv_transform",
-                "Outcome transform",
-                choices = dv_transform_choices(),
-                selected = y_tr,
-                width = "100%"
+              shiny::tagList(
+                shiny::selectInput(
+                  "dv_transform",
+                  label = smt_label_with_help("Outcome transform", "dv_transform"),
+                  choices = dv_transform_choices(),
+                  selected = y_tr,
+                  width = "100%"
+                ),
+                if (show_unit_bounds) {
+                  shiny::fluidRow(
+                    shiny::column(
+                      6,
+                      shiny::numericInput(
+                        "dv_transform_min", "Min",
+                        value = if (is.finite(y_bounds$min)) y_bounds$min else NA,
+                        width = "100%"
+                      )
+                    ),
+                    shiny::column(
+                      6,
+                      shiny::numericInput(
+                        "dv_transform_max", "Max",
+                        value = if (is.finite(y_bounds$max)) y_bounds$max else NA,
+                        width = "100%"
+                      )
+                    )
+                  )
+                },
+                if (show_unit_bounds) {
+                  shiny::helpText(
+                    "Blank min/max use the data range. ",
+                    "Normalize to (0, 1) applies a Smithson–Verkuilen shrink for beta models."
+                  )
+                }
               )
             } else if (!identical(y_kind, "continuous")) {
               shiny::helpText("Outcome transforms apply to continuous DVs only.")

@@ -67,6 +67,8 @@ smt_cmd("set_node_sim", node = "X", mean = 0, sd = 1)
 smt_cmd("set_node_sim", node = "Y", intercept = 0, resid_sd = 1)
 
 smt_cmd("set_sim_var_kind", id = "Y", kind = "continuous")  # or binary / categorical + levels=
+smt_cmd("set_outcome_family", id = "Y", family = "beta")     # auto / gaussian / beta / binomial / ordinal
+smt_cmd("set_dv_transform", id = "Y", transform = "unit01_open", min = 0, max = 100)
 
 smt_cmd("simulate", n = 200, seed = 1)
 # or, with mapped data: smt_cmd("run")
@@ -104,6 +106,8 @@ All actions return a list with at least `id`, `ok`, `action`, and usually `messa
 | `remove_edge` | `id` | Edge id required |
 | `map_column` | `id`/`node`, `column` | Map data column onto node |
 | `set_sim_var_kind` | `id`/`node`, `kind`, optional `levels` | `continuous` / `binary` / categorical kinds; `levels` sets coding |
+| `set_outcome_family` | `id`/`node`, `family` | `auto` / `gaussian` / `beta` / `binomial` / `ordinal` |
+| `set_dv_transform` | `id`/`node`, `transform`, optional `min`, `max` | e.g. `unit01`, `unit01_open`; bounds for unit-interval maps |
 | `set_node_sim` | `id`/`node`, optional `mean`, `sd`, `intercept`, `resid_sd`, `min`, `max` | Only provided fields change |
 | `set_edge_prior` | `id` **or** `from`+`to`, `mean`, `sd`, optional `family`, optional `mean2`/`sd2`/`mean3`/`sd3` | Expected effect (linear + poly terms); default family `normal` |
 | `set_edge_rel_kind` | `id` **or** `from`+`to`, `rel_kind` | e.g. `linear` |

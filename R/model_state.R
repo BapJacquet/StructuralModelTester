@@ -25,6 +25,9 @@ empty_model_state <- function() {
       cluster_column = character(),
       rm_slopes = logical(),
       dv_transform = character(),
+      dv_transform_min = numeric(),
+      dv_transform_max = numeric(),
+      outcome_family = character(),
       factor_base = character(),
       factor_ordered = logical(),
       factor_levels = character(),
@@ -622,6 +625,7 @@ add_node <- function(state, label, observed_column = NA_character_,
   state <- ensure_node_kind_columns(state)
   state <- ensure_node_rm_columns(state)
   state <- ensure_node_transform_columns(state)
+  state <- ensure_node_outcome_family_columns(state)
   state <- ensure_node_factor_coding_columns(state)
   state <- ensure_node_sim_columns(state)
   id <- unique_node_id(state, label)
@@ -657,6 +661,9 @@ add_node <- function(state, label, observed_column = NA_character_,
     cluster_column = NA_character_,
     rm_slopes = FALSE,
     dv_transform = "none",
+    dv_transform_min = NA_real_,
+    dv_transform_max = NA_real_,
+    outcome_family = "auto",
     factor_base = NA_character_,
     factor_ordered = FALSE,
     factor_levels = NA_character_,
@@ -686,6 +693,7 @@ add_interaction_node <- function(state) {
   state <- ensure_node_kind_columns(state)
   state <- ensure_node_rm_columns(state)
   state <- ensure_node_transform_columns(state)
+  state <- ensure_node_outcome_family_columns(state)
   state <- ensure_node_factor_coding_columns(state)
   state <- ensure_node_sim_columns(state)
   id <- unique_node_id(state, "ix")
@@ -711,6 +719,9 @@ add_interaction_node <- function(state) {
     cluster_column = NA_character_,
     rm_slopes = FALSE,
     dv_transform = "none",
+    dv_transform_min = NA_real_,
+    dv_transform_max = NA_real_,
+    outcome_family = "auto",
     factor_base = NA_character_,
     factor_ordered = FALSE,
     factor_levels = NA_character_,
@@ -1654,7 +1665,7 @@ set_node_repeated_measures <- function(state, node_id, enabled = FALSE,
   state
 }
 
-#' Ensure dv_transform column exists on nodes
+#' Ensure dv_transform (+ min/max) columns exist on nodes
 #' @keywords internal
 ensure_node_transform_columns <- function(state) {
   if (!"dv_transform" %in% names(state$nodes)) {
@@ -1665,10 +1676,100 @@ ensure_node_transform_columns <- function(state) {
   allowed <- unname(dv_transform_choices())
   bad <- !state$nodes$dv_transform %in% allowed
   if (any(bad)) state$nodes$dv_transform[bad] <- "none"
+  if (!"dv_transform_min" %in% names(state$nodes)) {
+    state$nodes$dv_transform_min <- NA_real_
+  }
+  if (!"dv_transform_max" %in% names(state$nodes)) {
+    state$nodes$dv_transform_max <- NA_real_
+  }
   state
 }
 
-#' Outcome transform for a DV node (none | log | log10 | log1p | sqrt)
+#' Allowed outcome-family values
+#' @keywords internal
+outcome_family_choices <- function() {
+  c(
+    "Auto" = "auto",
+    "Gaussian" = "gaussian",
+    "Beta" = "beta",
+    "Binomial" = "binomial",
+    "Ordinal" = "ordinal"
+  )
+}
+
+#' Ensure outcome_family column exists on nodes
+#' @keywords internal
+ensure_node_outcome_family_columns <- function(state) {
+  if (!"outcome_family" %in% names(state$nodes)) {
+    state$nodes$outcome_family <- "auto"
+  }
+  miss <- is.na(state$nodes$outcome_family) | !nzchar(state$nodes$outcome_family)
+  if (any(miss)) state$nodes$outcome_family[miss] <- "auto"
+  allowed <- unname(outcome_family_choices())
+  bad <- !state$nodes$outcome_family %in% allowed
+  if (any(bad)) state$nodes$outcome_family[bad] <- "auto"
+  state
+}
+
+#' Stored outcome-family preference for a node
+#' @keywords internal
+node_outcome_family <- function(state, node_id) {
+  state <- ensure_node_outcome_family_columns(state)
+  idx <- match(node_id, state$nodes$id)
+  if (is.na(idx)) return("auto")
+  fam <- as.character(state$nodes$outcome_family[idx] %||% "auto")
+  if (!fam %in% unname(outcome_family_choices())) return("auto")
+  fam
+}
+
+#' Set outcome-family preference on a node
+#' @keywords internal
+set_node_outcome_family <- function(state, node_id, family = "auto") {
+  state <- ensure_node_outcome_family_columns(state)
+  idx <- match(node_id, state$nodes$id)
+  if (is.na(idx)) return(state)
+  allowed <- unname(outcome_family_choices())
+  family <- as.character(family %||% "auto")[[1]]
+  if (!family %in% allowed) family <- "auto"
+  state$nodes$outcome_family[idx] <- family
+  state
+}
+
+#' Resolve effective outcome family for a DV (auto → concrete)
+#' @keywords internal
+resolve_outcome_family <- function(state, data, node_id) {
+  state <- ensure_node_outcome_family_columns(state)
+  pref <- node_outcome_family(state, node_id)
+  if (!identical(pref, "auto")) return(pref)
+
+  if (is_latent_node(state, node_id)) return("gaussian")
+
+  col <- state$nodes$observed_column[match(node_id, state$nodes$id)]
+  mapped <- !is.na(col) && nzchar(as.character(col))
+  kind <- NULL
+  if (mapped && !is.null(data) && col %in% names(data)) {
+    kind <- classify_variable(data[[col]])
+  } else if (!mapped) {
+    kind <- node_sim_var_kind(state, node_id, data = NULL)
+  } else if (!is.null(data)) {
+    nm <- tryCatch(lavaan_var_name(state, node_id), error = function(e) NA_character_)
+    if (!is.na(nm) && nzchar(nm) && nm %in% names(data)) {
+      kind <- classify_variable(data[[nm]])
+    }
+  }
+  if (is.null(kind) || !kind %in% c("continuous", "categorical", "binary")) {
+    kind <- node_sim_var_kind(state, node_id, data = NULL)
+  }
+  if (identical(kind, "binary")) return("binomial")
+  if (identical(kind, "categorical")) {
+    meta <- node_factor_coding(state, node_id)
+    if (isTRUE(meta$ordered)) return("ordinal")
+    return("binomial") # split one-vs-rest logistic when not ordered
+  }
+  "gaussian"
+}
+
+#' Outcome transform for a DV node
 #' @keywords internal
 node_dv_transform <- function(state, node_id) {
   state <- ensure_node_transform_columns(state)
@@ -1681,9 +1782,22 @@ node_dv_transform <- function(state, node_id) {
   tr
 }
 
+#' Min/max for unit-interval outcome transforms (NA → use data range)
+#' @keywords internal
+node_dv_transform_bounds <- function(state, node_id) {
+  state <- ensure_node_transform_columns(state)
+  idx <- match(node_id, state$nodes$id)
+  if (is.na(idx)) return(list(min = NA_real_, max = NA_real_))
+  list(
+    min = suppressWarnings(as.numeric(state$nodes$dv_transform_min[idx])[[1]]),
+    max = suppressWarnings(as.numeric(state$nodes$dv_transform_max[idx])[[1]])
+  )
+}
+
 #' Set outcome transform on a node
 #' @keywords internal
-set_node_dv_transform <- function(state, node_id, transform = "none") {
+set_node_dv_transform <- function(state, node_id, transform = "none",
+                                  min = NULL, max = NULL) {
   state <- ensure_node_transform_columns(state)
   idx <- match(node_id, state$nodes$id)
   if (is.na(idx)) return(state)
@@ -1693,6 +1807,12 @@ set_node_dv_transform <- function(state, node_id, transform = "none") {
     transform <- "none"
   }
   state$nodes$dv_transform[idx] <- transform
+  if (!is.null(min)) {
+    state$nodes$dv_transform_min[idx] <- suppressWarnings(as.numeric(min)[[1]])
+  }
+  if (!is.null(max)) {
+    state$nodes$dv_transform_max[idx] <- suppressWarnings(as.numeric(max)[[1]])
+  }
   state
 }
 

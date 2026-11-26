@@ -1127,6 +1127,44 @@ brms_view_sigma <- function(fit) {
 #' @keywords internal
 equation_link_wrapper <- function(fit, yname) {
   y_tex <- latex_lhs_display(yname)
+  if (inherits(fit, "glmmTMB")) {
+    re <- tryCatch({
+      cn <- names(fit$modelInfo$reTrms$cond$cnms)
+      if (length(cn)) paste0("(1|", cn[[1]], ")") else ""
+    }, error = function(e) "")
+    tag <- if (nzchar(re)) {
+      paste("glmmTMB · beta · logit ·", re)
+    } else {
+      "glmmTMB · beta · logit"
+    }
+    wrap <- list(
+      tag = tag,
+      lhs = sprintf("\\mathrm{E}(%s)", y_tex),
+      wrap_left = "\\mathrm{logit}^{-1}(",
+      wrap_right = ")",
+      note = "Beta regression on (0, 1); coefficients on the logit scale",
+      generative = FALSE,
+      sigma = NA_real_,
+      re_terms = NULL,
+      re_dist = NULL
+    )
+    return(wrap)
+  }
+  if (inherits(fit, "clmm") || inherits(fit, "clm")) {
+    tag <- if (inherits(fit, "clmm")) "clmm · ordinal · logit" else "clm · ordinal · logit"
+    wrap <- list(
+      tag = tag,
+      lhs = sprintf("\\mathrm{P}(%s \\le k)", y_tex),
+      wrap_left = "\\mathrm{logit}^{-1}(",
+      wrap_right = ")",
+      note = "Cumulative logit (proportional odds); thresholds omitted from the structural equation",
+      generative = FALSE,
+      sigma = NA_real_,
+      re_terms = NULL,
+      re_dist = NULL
+    )
+    return(wrap)
+  }
   if (inherits(fit, "glmerMod")) {
     fam <- tryCatch(stats::family(fit), error = function(e) NULL)
     link <- if (!is.null(fam)) fam$link else "logit"
@@ -1186,7 +1224,8 @@ equation_link_wrapper <- function(fit, yname) {
     }
     has_re <- nzchar(re)
     re_suffix <- if (has_re) paste0(" · ", re) else ""
-    sig <- if (identical(fam, "bernoulli") || identical(fam, "binomial")) {
+    sig <- if (identical(fam, "bernoulli") || identical(fam, "binomial") ||
+                 identical(fam, "beta") || identical(fam, "cumulative")) {
       NA_real_
     } else {
       brms_view_sigma(fit)
@@ -1204,6 +1243,34 @@ equation_link_wrapper <- function(fit, yname) {
       wrap <- list(
         tag = paste0(prefix, "bernoulli · logit", re_suffix),
         lhs = sprintf("\\mathrm{P}(%s = 1)", y_tex),
+        wrap_left = "\\mathrm{logit}^{-1}(",
+        wrap_right = ")",
+        note = note,
+        generative = FALSE,
+        sigma = NA_real_,
+        re_terms = NULL,
+        re_dist = NULL
+      )
+      return(equation_wrapper_add_re(wrap, fit))
+    }
+    if (identical(fam, "beta")) {
+      wrap <- list(
+        tag = paste0(prefix, "Beta · logit", re_suffix),
+        lhs = sprintf("\\mathrm{E}(%s)", y_tex),
+        wrap_left = "\\mathrm{logit}^{-1}(",
+        wrap_right = ")",
+        note = note,
+        generative = FALSE,
+        sigma = NA_real_,
+        re_terms = NULL,
+        re_dist = NULL
+      )
+      return(equation_wrapper_add_re(wrap, fit))
+    }
+    if (identical(fam, "cumulative")) {
+      wrap <- list(
+        tag = paste0(prefix, "cumulative · logit", re_suffix),
+        lhs = sprintf("\\mathrm{P}(%s \\le k)", y_tex),
         wrap_left = "\\mathrm{logit}^{-1}(",
         wrap_right = ")",
         note = note,

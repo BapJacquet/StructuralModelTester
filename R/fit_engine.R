@@ -560,6 +560,18 @@ path_fixed_coefs <- function(fit) {
     names(est) <- nms
     return(est)
   }
+  if (inherits(fit, "glmmTMB")) {
+    fe <- tryCatch(glmmTMB::fixef(fit)$cond, error = function(e) NULL)
+    if (!is.null(fe)) return(fe)
+  }
+  if (inherits(fit, "clmm") || inherits(fit, "clm")) {
+    cf <- tryCatch(stats::coef(fit), error = function(e) NULL)
+    if (is.null(cf)) return(numeric())
+    # Drop threshold / intercept cutpoints (names like 1|2)
+    keep <- !grepl("|", names(cf), fixed = TRUE)
+    if (any(keep)) return(cf[keep])
+    return(cf)
+  }
   if (inherits(fit, "merMod")) {
     return(lme4::fixef(fit))
   }
@@ -604,6 +616,13 @@ path_coef_table <- function(fit) {
       rope_k = fit$smt_rope_k %||% 0.1,
       term_priors = fit$smt_term_priors
     ))
+  }
+  if (inherits(fit, "glmmTMB")) {
+    ct <- tryCatch(
+      as.data.frame(summary(fit)$coefficients$cond),
+      error = function(e) NULL
+    )
+    if (!is.null(ct)) return(ct)
   }
   ct <- tryCatch(stats::coef(summary(fit)), error = function(e) NULL)
   if (is.null(ct)) return(NULL)
@@ -752,7 +771,11 @@ brms_coef_table <- function(fit, ci = 0.95, rope_k = 0.1, term_priors = NULL) {
 #' @keywords internal
 path_design_matrix <- function(fit) {
   mm <- tryCatch(stats::model.matrix(fit), error = function(e) NULL)
-  if (!is.null(mm)) return(mm)
+  # ordinal::clm returns a list with location matrix `$X`
+  if (is.list(mm) && !is.data.frame(mm) && !is.null(mm$X)) {
+    mm <- mm$X
+  }
+  if (is.matrix(mm) || is.data.frame(mm)) return(as.matrix(mm))
   if (inherits(fit, "brmsfit") && is.data.frame(fit$data)) {
     fml <- path_fixed_formula(fit)
     if (!is.null(fml)) {
@@ -762,7 +785,8 @@ path_design_matrix <- function(fit) {
       )
     }
   }
-  mm
+  if (is.matrix(mm) || is.data.frame(mm)) return(as.matrix(mm))
+  NULL
 }
 
 #' Resolve a coef name to a column in the design matrix (brms-safe aliases)
@@ -798,12 +822,33 @@ path_outcome_scale_sd <- function(fit) {
   } else if (inherits(fit, "glm")) {
     eta <- fit$linear.predictors
     sy <- sqrt(stats::var(eta) + (pi^2) / 3)
+  } else if (inherits(fit, "glmmTMB")) {
+    pe <- tryCatch(
+      as.numeric(stats::predict(fit, type = "link")),
+      error = function(e) NULL
+    )
+    sy <- if (!is.null(pe) && length(pe)) {
+      stats::sd(pe, na.rm = TRUE)
+    } else {
+      NA_real_
+    }
+  } else if (inherits(fit, "clm") || inherits(fit, "clmm")) {
+    pe <- tryCatch(
+      as.numeric(stats::predict(fit, type = "linear.predictor")[[1]]),
+      error = function(e) NULL
+    )
+    sy <- if (!is.null(pe) && length(pe)) {
+      stats::sd(pe, na.rm = TRUE)
+    } else {
+      NA_real_
+    }
   } else if (inherits(fit, "brmsfit")) {
     y <- brms_observed_y(fit)
     sy <- if (length(y)) stats::sd(as.numeric(y), na.rm = TRUE) else NA_real_
     fam <- tryCatch(brms_view_family(fit), error = function(e) NULL)
     fam_nm <- as.character(fam$family %||% "")[[1]]
-    if (identical(fam_nm, "bernoulli") || identical(fam_nm, "binomial")) {
+    if (identical(fam_nm, "bernoulli") || identical(fam_nm, "binomial") ||
+          identical(fam_nm, "beta") || identical(fam_nm, "cumulative")) {
       pe <- tryCatch(
         as.numeric(colMeans(brms::posterior_linpred(fit), na.rm = TRUE)),
         error = function(e) NULL
@@ -827,7 +872,7 @@ path_outcome_scale_sd <- function(fit) {
 #' @keywords internal
 path_term_predictor_sd <- function(fit, term) {
   mm <- path_design_matrix(fit)
-  if (is.null(mm) || !ncol(mm)) return(NA_real_)
+  if (is.null(mm) || !is.matrix(mm) || !ncol(mm)) return(NA_real_)
   col <- path_design_col_for_term(fit, term, colnames(mm))
   if (is.na(col)) return(NA_real_)
   sx <- stats::sd(mm[, col], na.rm = TRUE)
@@ -1102,7 +1147,7 @@ contrast_coef_rows <- function(ct, xn) {
 #' Engine label for a DV node given current model + data
 #'
 #' @return NULL if not a DV; otherwise "lm", "glm", "lmer", "glmer",
-#'   "lavaan", or "unsupported"
+#'   "glmmTMB", "clm", "clmm", "lavaan", or "unsupported"
 #' @keywords internal
 dv_model_engine <- function(state, data, node_id, edges = state$edges) {
   dvs <- structural_dv_ids(state, edges)
@@ -1116,38 +1161,28 @@ dv_model_engine <- function(state, data, node_id, edges = state$edges) {
     return(if (use_rm) "lmer" else "lm")
   }
 
-  col <- state$nodes$observed_column[match(node_id, state$nodes$id)]
-  mapped <- !is.na(col) && nzchar(as.character(col))
-  kind <- NULL
-  if (mapped && !is.null(data) && col %in% names(data)) {
-    kind <- classify_variable(data[[col]])
-  } else if (!mapped) {
-    # Unmapped: declared sim kind only — do not classify a coincidental
-    # same-named column from the open data file.
-    kind <- node_sim_var_kind(state, node_id, data = NULL)
-  } else if (!is.null(data)) {
-    # Mapped but column missing from this data frame (e.g. mid-sim restore):
-    # try lavaan name, else declared kind.
-    nm <- tryCatch(lavaan_var_name(state, node_id), error = function(e) NA_character_)
-    if (!is.na(nm) && nzchar(nm) && nm %in% names(data)) {
-      kind <- classify_variable(data[[nm]])
-    }
-    if (is.null(kind) || !kind %in% c("continuous", "categorical", "binary")) {
-      kind <- node_sim_var_kind(state, node_id, data = NULL)
-    }
+  fam <- resolve_outcome_family(state, data, node_id)
+  if (identical(fam, "beta")) {
+    return(if (use_rm) "glmmTMB_rm" else "glmmTMB")
   }
-  if (is.null(kind) || !kind %in% c("continuous", "categorical", "binary")) {
-    kind <- node_sim_var_kind(state, node_id, data = NULL)
+  if (identical(fam, "ordinal")) {
+    return(if (use_rm) "clmm" else "clm")
   }
-  if (identical(kind, "categorical")) {
-    cm <- node_cat_mode(state, node_id)
-    if (!identical(cm, "split")) return("unsupported")
-    # Split categorical DV → one-vs-rest glm/glmer
+  if (identical(fam, "binomial")) {
+    # Unordered multi-level categorical still needs split mode for one-vs-rest
+    col <- state$nodes$observed_column[match(node_id, state$nodes$id)]
+    kind <- NULL
+    if (!is.na(col) && nzchar(as.character(col)) && !is.null(data) &&
+          col %in% names(data)) {
+      kind <- classify_variable(data[[col]])
+    }
+    if (identical(kind, "categorical")) {
+      cm <- node_cat_mode(state, node_id)
+      if (!identical(cm, "split")) return("unsupported")
+    }
     return(if (use_rm) "glmer" else "glm")
   }
-  if (identical(kind, "binary")) {
-    return(if (use_rm) "glmer" else "glm")
-  }
+  # gaussian (default)
   if (use_rm) "lmer" else "lm"
 }
 
@@ -1159,6 +1194,10 @@ dv_model_badge <- function(engine) {
     glm = "glm · binomial",
     lmer = "lmer · (1|id)",
     glmer = "glmer · binomial · (1|id)",
+    glmmTMB = "glmmTMB · beta",
+    glmmTMB_rm = "glmmTMB · beta · (1|id)",
+    clm = "clm · ordinal",
+    clmm = "clmm · ordinal · (1|id)",
     lavaan = "lavaan",
     unsupported = "categorical DV: use split",
     engine
@@ -1692,6 +1731,10 @@ r_squared_one_fit <- function(fit) {
     }
     return(NULL)
   }
+  if (inherits(fit, "glmmTMB") || inherits(fit, "clm") || inherits(fit, "clmm")) {
+    # No reliable single-number R² across these engines; leave blank.
+    return(NULL)
+  }
   NULL
 }
 
@@ -1823,7 +1866,9 @@ dv_transform_choices <- function() {
     "log (natural)" = "log",
     "log10" = "log10",
     "log(1 + x)" = "log1p",
-    "sqrt" = "sqrt"
+    "sqrt" = "sqrt",
+    "Normalize to [0, 1]" = "unit01",
+    "Normalize to (0, 1)" = "unit01_open"
   )
 }
 
@@ -1841,13 +1886,51 @@ dv_transform_lhs <- function(yname, transform = "none") {
     log10 = paste0("log10(", yname, ")"),
     log1p = paste0("log1p(", yname, ")"),
     sqrt = paste0("sqrt(", yname, ")"),
+    unit01 = paste0("unit01(", yname, ")"),
+    unit01_open = paste0("unit01*(", yname, ")"),
     yname
   )
 }
 
-#' Apply a numeric outcome transform; errors on invalid domain
+#' Resolve min/max for unit-interval transforms
 #' @keywords internal
-apply_dv_transform <- function(x, transform = "none", yname = "y") {
+dv_transform_resolve_bounds <- function(x, min = NA_real_, max = NA_real_,
+                                        yname = "y") {
+  x <- as.numeric(x)
+  lo <- suppressWarnings(as.numeric(min)[[1]])
+  hi <- suppressWarnings(as.numeric(max)[[1]])
+  finite <- x[is.finite(x)]
+  if (!is.finite(lo) || !is.finite(hi)) {
+    if (!length(finite)) {
+      stop("Cannot normalize '", yname, "': no finite values.", call. = FALSE)
+    }
+    if (!is.finite(lo)) lo <- min(finite)
+    if (!is.finite(hi)) hi <- max(finite)
+  }
+  if (!is.finite(lo) || !is.finite(hi) || hi <= lo) {
+    stop(
+      "Cannot normalize '", yname, "': need max > min ",
+      "(got min = ", lo, ", max = ", hi, ").",
+      call. = FALSE
+    )
+  }
+  out_of <- is.finite(x) & (x < lo | x > hi)
+  if (any(out_of)) {
+    stop(
+      "Cannot normalize '", yname, "': values outside [min, max] = [",
+      lo, ", ", hi, "].",
+      call. = FALSE
+    )
+  }
+  list(min = lo, max = hi)
+}
+
+#' Apply a numeric outcome transform; errors on invalid domain
+#'
+#' @param min,max Optional bounds for `unit01` / `unit01_open` (default: data range).
+#' @keywords internal
+apply_dv_transform <- function(x, transform = "none", yname = "y",
+                               min = NA_real_, max = NA_real_) {
   if (is.null(transform) || is.na(transform) || !nzchar(transform) ||
         identical(transform, "none")) {
     return(x)
@@ -1891,6 +1974,20 @@ apply_dv_transform <- function(x, transform = "none", yname = "y") {
       }
       sqrt(x)
     },
+    unit01 = {
+      b <- dv_transform_resolve_bounds(x, min = min, max = max, yname = yname)
+      (x - b$min) / (b$max - b$min)
+    },
+    unit01_open = {
+      # Smithson & Verkuilen (2006): map to [0,1] then shrink to (0,1)
+      b <- dv_transform_resolve_bounds(x, min = min, max = max, yname = yname)
+      y <- (x - b$min) / (b$max - b$min)
+      n <- sum(is.finite(y))
+      if (!is.finite(n) || n < 1L) {
+        stop("Cannot open-normalize '", yname, "': empty sample.", call. = FALSE)
+      }
+      (y * (n - 1) + 0.5) / n
+    },
     x
   )
 }
@@ -1910,8 +2007,28 @@ build_path_terms <- function(state, dat, preds, response_level = NA_character_) 
   local_dat <- dat
   lhs_name <- yname
   y_transform <- node_dv_transform(state, y_id)
+  y_bounds <- node_dv_transform_bounds(state, y_id)
+  y_family <- resolve_outcome_family(state, dat, y_id)
 
-  if (identical(y_kind, "categorical")) {
+  if (identical(y_family, "ordinal") ||
+        (identical(y_kind, "categorical") && identical(y_family, "ordinal"))) {
+    coding <- variable_coding_for_node(state, y_id, dat)
+    levs <- coding$all_levels
+    if (!length(levs)) levs <- unique(as.character(dat[[yname]]))
+    levs <- levs[!is.na(levs) & nzchar(levs)]
+    if (length(levs) < 3L) {
+      stop(
+        "Ordinal outcome '", yname, "' needs at least 3 ordered levels.",
+        call. = FALSE
+      )
+    }
+    local_dat[[yname]] <- factor(
+      as.character(dat[[yname]]),
+      levels = levs,
+      ordered = TRUE
+    )
+    y_kind <- "ordinal"
+  } else if (identical(y_kind, "categorical")) {
     if (is.null(response_level) || is.na(response_level) || !nzchar(response_level)) {
       stop(
         "Dependent variable '", yname, "' is multi-level categorical. ",
@@ -1930,9 +2047,14 @@ build_path_terms <- function(state, dat, preds, response_level = NA_character_) 
     local_dat[[yname]] <- binary01_for_node(state, y_id, local_dat[[yname]])
   } else if (!identical(y_transform, "none")) {
     local_dat[[yname]] <- apply_dv_transform(
-      local_dat[[yname]], y_transform, yname = yname
+      local_dat[[yname]], y_transform, yname = yname,
+      min = y_bounds$min, max = y_bounds$max
     )
     lhs_name <- dv_transform_lhs(yname, y_transform)
+  }
+  # Tag family on the built result via y_kind aliases used by the fitter
+  if (identical(y_family, "beta") && identical(y_kind, "continuous")) {
+    y_kind <- "beta"
   }
 
   term_names <- character()
@@ -2212,7 +2334,25 @@ attach_slope_factors <- function(local_dat, dat, slope_terms) {
   local_dat
 }
 
-#' Fit one path equation (lm/glm or lmer/glmer random intercept / slopes)
+#' Assert beta outcomes lie in (0, 1)
+#' @keywords internal
+assert_beta_outcome <- function(y, yname = "y") {
+  y <- as.numeric(y)
+  y <- y[is.finite(y)]
+  if (!length(y)) {
+    stop("Beta outcome '", yname, "' has no finite values.", call. = FALSE)
+  }
+  if (any(y <= 0 | y >= 1)) {
+    stop(
+      "Beta outcome '", yname, "' must lie in (0, 1). ",
+      "Use Outcome transform → Normalize to (0, 1), or rescale the data.",
+      call. = FALSE
+    )
+  }
+  invisible(TRUE)
+}
+
+#' Fit one path equation (lm/glm/lmer/glmer/glmmTMB/clm/clmm or brms)
 #' @keywords internal
 fit_one_path_equation <- function(yname, y_kind, rhs_terms, local_dat,
                                   cluster = NULL, slope_terms = NULL,
@@ -2223,6 +2363,8 @@ fit_one_path_equation <- function(yname, y_kind, rhs_terms, local_dat,
   backend <- match.arg(backend)
   rhs <- if (!length(rhs_terms)) "1" else paste(rhs_terms, collapse = " + ")
   binary <- identical(y_kind, "binary")
+  beta <- identical(y_kind, "beta")
+  ordinal <- identical(y_kind, "ordinal")
   re <- NULL
   if (!is.null(cluster)) {
     local_dat[[cluster]] <- as.factor(local_dat[[cluster]])
@@ -2273,6 +2415,48 @@ fit_one_path_equation <- function(yname, y_kind, rhs_terms, local_dat,
     out$syntax <- syn
     return(out)
   }
+  if (beta) {
+    if (!requireNamespace("glmmTMB", quietly = TRUE)) {
+      stop(
+        "Beta outcomes need the glmmTMB package. ",
+        "Install with install.packages(\"glmmTMB\").",
+        call. = FALSE
+      )
+    }
+    assert_beta_outcome(local_dat[[yname]], yname)
+    fit <- glmmTMB::glmmTMB(
+      fml, data = local_dat, family = glmmTMB::beta_family(link = "logit")
+    )
+    syntax <- if (!is.null(re)) {
+      paste0("glmmTMB(beta): ", yname, " ~ ", rhs, " + ", re)
+    } else {
+      paste0("glmmTMB(beta): ", yname, " ~ ", rhs)
+    }
+    eng <- if (!is.null(re)) "glmmTMB_rm" else "glmmTMB"
+    return(list(fit = fit, syntax = syntax, engine = eng))
+  }
+  if (ordinal) {
+    if (!requireNamespace("ordinal", quietly = TRUE)) {
+      stop(
+        "Ordinal outcomes need the ordinal package. ",
+        "Install with install.packages(\"ordinal\").",
+        call. = FALSE
+      )
+    }
+    if (!is.ordered(local_dat[[yname]])) {
+      local_dat[[yname]] <- as.ordered(local_dat[[yname]])
+    }
+    if (!is.null(re)) {
+      fit <- ordinal::clmm(fml, data = local_dat)
+      syntax <- paste0("clmm: ", yname, " ~ ", rhs, " + ", re)
+      eng <- "clmm"
+    } else {
+      fit <- ordinal::clm(fml, data = local_dat)
+      syntax <- paste0("clm: ", yname, " ~ ", rhs)
+      eng <- "clm"
+    }
+    return(list(fit = fit, syntax = syntax, engine = eng))
+  }
   if (!is.null(cluster)) {
     if (binary) {
       fit <- lme4::glmer(fml, data = local_dat, family = stats::binomial())
@@ -2299,6 +2483,8 @@ fit_one_path_equation <- function(yname, y_kind, rhs_terms, local_dat,
 #' @keywords internal
 collect_path_equation_jobs <- function(state, dat, edges, dv_ids = NULL) {
   state <- ensure_node_rm_columns(state)
+  state <- ensure_node_transform_columns(state)
+  state <- ensure_node_outcome_family_columns(state)
   struct <- edges[edges$type != "measurement", , drop = FALSE]
   if (!"level" %in% names(struct)) struct$level <- NA_character_
   if (!"to_level" %in% names(struct)) struct$to_level <- NA_character_
@@ -2321,13 +2507,17 @@ collect_path_equation_jobs <- function(state, dat, edges, dv_ids = NULL) {
       stop("Dependent variable '", yname, "' not found in analysis data.", call. = FALSE)
     }
     y_kind0 <- classify_variable(dat[[yname]])
+    y_family <- resolve_outcome_family(state, dat, dv)
 
-    if (identical(y_kind0, "categorical")) {
+    if (identical(y_family, "ordinal")) {
+      # Single ordinal equation — ignore split ports
+      resp_levels <- NA_character_
+    } else if (identical(y_kind0, "categorical")) {
       if (!identical(node_cat_mode(state, dv), "split")) {
         stop(
           "Dependent variable '", yname, "' is categorical in omnibus mode. ",
           "Switch the node to split and wire predictors into a response level ",
-          "(one-vs-rest).",
+          "(one-vs-rest), or mark the factor as Ordered for a clm/clmm model.",
           call. = FALSE
         )
       }
@@ -2364,20 +2554,32 @@ collect_path_equation_jobs <- function(state, dat, edges, dv_ids = NULL) {
       }
 
       if (!nrow(preds)) {
-        if (identical(y_kind0, "categorical")) next
+        if (identical(y_kind0, "categorical") && !identical(y_family, "ordinal")) next
         local_dat <- dat
         y_kind <- y_kind0
         lhs_disp <- yname
-        if (identical(y_kind, "binary")) {
+        if (identical(y_family, "ordinal")) {
+          coding <- variable_coding_for_node(state, dv, dat)
+          levs <- coding$all_levels
+          if (!length(levs)) levs <- unique(as.character(dat[[yname]]))
+          levs <- levs[!is.na(levs) & nzchar(levs)]
+          local_dat[[yname]] <- factor(
+            as.character(dat[[yname]]), levels = levs, ordered = TRUE
+          )
+          y_kind <- "ordinal"
+        } else if (identical(y_kind, "binary")) {
           local_dat[[yname]] <- binary01_for_node(state, dv, local_dat[[yname]])
         } else {
           y_tr <- node_dv_transform(state, dv)
+          y_bounds <- node_dv_transform_bounds(state, dv)
           if (!identical(y_tr, "none")) {
             local_dat[[yname]] <- apply_dv_transform(
-              local_dat[[yname]], y_tr, yname = yname
+              local_dat[[yname]], y_tr, yname = yname,
+              min = y_bounds$min, max = y_bounds$max
             )
             lhs_disp <- dv_transform_lhs(yname, y_tr)
           }
+          if (identical(y_family, "beta")) y_kind <- "beta"
         }
         jobs[[length(jobs) + 1L]] <- list(
           key = fit_key,

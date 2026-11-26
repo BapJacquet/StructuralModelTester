@@ -628,7 +628,11 @@ edge_relationship_plot <- function(state, data, edge_id,
   } else if (identical(y_kind, "continuous")) {
     y_tr <- node_dv_transform(state, to_id)
     if (!identical(y_tr, "none")) {
-      df$y_raw <- apply_dv_transform(df$y_raw, y_tr, yname = to_lab)
+      y_bounds <- node_dv_transform_bounds(state, to_id)
+      df$y_raw <- apply_dv_transform(
+        df$y_raw, y_tr, yname = to_lab,
+        min = y_bounds$min, max = y_bounds$max
+      )
       to_lab <- dv_transform_lhs(to_lab, y_tr)
     }
   }
@@ -2132,7 +2136,11 @@ edge_interaction_plot <- function(state, data, ix_id, to_id, est, est_std, etype
     df$y <- as_binary01(df$y)
   } else {
     y_tr <- node_dv_transform(state, to_id)
-    df$y <- apply_dv_transform(as.numeric(df$y), y_tr, yname = y_lab)
+    y_bounds <- node_dv_transform_bounds(state, to_id)
+    df$y <- apply_dv_transform(
+      as.numeric(df$y), y_tr, yname = y_lab,
+      min = y_bounds$min, max = y_bounds$max
+    )
     y_lab <- dv_transform_lhs(y_lab, y_tr)
   }
 

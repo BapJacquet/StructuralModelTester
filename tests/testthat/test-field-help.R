@@ -3,7 +3,8 @@ test_that("field help catalog covers analysis topics and builds a modal", {
   expect_true(length(topics) >= 8L)
   expect_true(all(c(
     "inference_mode", "bayes_structure", "conf_p_adjust",
-    "uncertainty_method", "latent_score_method"
+    "uncertainty_method", "latent_score_method",
+    "outcome_family", "dv_transform"
   ) %in% names(topics)))
   for (id in names(topics)) {
     topic <- topics[[id]]

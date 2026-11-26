@@ -230,6 +230,8 @@ smt_cmd_actions <- function() {
     "map_column",
     "set_sim_var_kind",
     "set_node_sim",
+    "set_outcome_family",
+    "set_dv_transform",
     "set_edge_prior",
     "set_edge_rel_kind",
     "clear_fit",

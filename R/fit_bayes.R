@@ -408,8 +408,27 @@ fit_one_brms_equation <- function(yname, y_kind, formula, data, rhs, re = NULL,
   args <- normalize_brms_args(brms_args)
   backend <- brms_stan_backend(must = TRUE)
   binary <- identical(y_kind, "binary")
-  family <- if (binary) brms::bernoulli(link = "logit") else stats::gaussian()
-  fam_lab <- if (binary) "bernoulli" else "gaussian"
+  beta <- identical(y_kind, "beta")
+  ordinal <- identical(y_kind, "ordinal")
+  if (beta) {
+    assert_beta_outcome(data[[yname]], yname)
+    family <- brms::Beta(link = "logit")
+    fam_lab <- "Beta"
+  } else if (ordinal) {
+    if (!is.ordered(data[[yname]]) && !is.factor(data[[yname]])) {
+      data[[yname]] <- as.ordered(data[[yname]])
+    } else if (!is.ordered(data[[yname]])) {
+      data[[yname]] <- as.ordered(data[[yname]])
+    }
+    family <- brms::cumulative(link = "logit")
+    fam_lab <- "cumulative"
+  } else if (binary) {
+    family <- brms::bernoulli(link = "logit")
+    fam_lab <- "bernoulli"
+  } else {
+    family <- stats::gaussian()
+    fam_lab <- "gaussian"
+  }
   prior_df <- brms::get_prior(formula, data = data, family = family)
   prior_df <- fill_brms_slope_priors(prior_df, state, preds, term_meta)
   fit <- tryCatch(
@@ -514,7 +533,8 @@ joint_brms_block_reason <- function(jobs) {
     return("need at least two outcome equations")
   }
   kinds <- vapply(jobs, function(j) as.character(j$y_kind %||% ""), character(1))
-  if (any(!kinds %in% c("continuous", ""))) {
+  if (any(kinds %in% c("binary", "beta", "ordinal")) ||
+        any(!kinds %in% c("continuous", ""))) {
     return("joint mode currently requires continuous (gaussian) outcomes only")
   }
   if (any(vapply(jobs, function(j) length(j$slope_terms %||% character()) > 0, logical(1)))) {

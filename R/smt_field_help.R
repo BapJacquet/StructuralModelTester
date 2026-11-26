@@ -23,6 +23,12 @@ smt_help_apa_references <- function() {
       "Indices of effect existence and significance in the Bayesian framework.",
       "Frontiers in Psychology, 10, Article 2767.",
       "https://doi.org/10.3389/fpsyg.2019.02767"
+    ),
+    smithson_2006_beta = paste(
+      "Smithson, M., & Verkuilen, J. (2006).",
+      "A better lemon squeezer? Maximum-likelihood regression with beta-distributed dependent variables.",
+      "Psychological Methods, 11(1), 54–71.",
+      "https://doi.org/10.1037/1082-989X.11.1.54"
     )
   )
 }
@@ -246,6 +252,76 @@ smt_field_help_topics <- function() {
           cons = c("Weaker coverage guarantee; easier to overclaim.")
         )
       )
+    ),
+    outcome_family = list(
+      title = "Outcome model",
+      lead = paste(
+        "Chooses the likelihood for this dependent variable. Auto picks from the",
+        "mapped column: continuous → Gaussian; binary → binomial logit; ordered",
+        "multi-level factors → ordinal (clm / clmm, or brms cumulative). Set Beta",
+        "explicitly for (0, 1) outcomes (glmmTMB or brms Beta)."
+      ),
+      options = list(
+        list(
+          label = "Auto",
+          summary = "Infer Gaussian, binomial, or ordinal from the data and Ordered flag.",
+          pros = c("Sensible default for most DVs."),
+          cons = c("Does not auto-select Beta for proportions — choose Beta explicitly.")
+        ),
+        list(
+          label = "Gaussian",
+          summary = "lm / lmer (frequentist) or brms gaussian (Bayesian).",
+          pros = c("Familiar linear path coefficients."),
+          cons = c("Poor for bounded or ordinal outcomes.")
+        ),
+        list(
+          label = "Beta",
+          summary = "glmmTMB beta_family or brms Beta; outcome must lie in (0, 1).",
+          pros = c("Natural for proportions and rates in the open unit interval."),
+          cons = c(
+            "Needs Normalize to (0, 1) when raw data include 0/1.",
+            "Joint Bayesian mode stays continuous-only."
+          )
+        ),
+        list(
+          label = "Ordinal",
+          summary = "clm / clmm (ordinal package) or brms cumulative logit.",
+          pros = c("Respects ordered categories without one-vs-rest split."),
+          cons = c("Coefficients are on the cumulative-logit scale.")
+        )
+      ),
+      sources = c("smithson_2006_beta")
+    ),
+    dv_transform = list(
+      title = "Outcome transform",
+      lead = paste(
+        "Applies a numeric transform to a continuous DV before the path equation.",
+        "Unit-interval options rescale with optional min/max (blank → data range)."
+      ),
+      options = list(
+        list(
+          label = "None / logs / sqrt",
+          summary = "Classic domain transforms for skewed continuous outcomes.",
+          pros = c("Simple; equation LHS shows the transform."),
+          cons = c("log / sqrt require a valid domain.")
+        ),
+        list(
+          label = "Normalize to [0, 1]",
+          summary = "(x − min) / (max − min).",
+          pros = c("Puts outcomes on a shared unit scale."),
+          cons = c("Still includes 0 and 1 — not ready for Beta without a further shrink.")
+        ),
+        list(
+          label = "Normalize to (0, 1)",
+          summary = paste(
+            "Unit scaling then Smithson–Verkuilen shrink",
+            "(y × (n − 1) + 0.5) / n for Beta regression."
+          ),
+          pros = c("Safe open interval for Beta models."),
+          cons = c("Slightly compresses extremes; report min/max with results.")
+        )
+      ),
+      sources = c("smithson_2006_beta")
     ),
     bayes_rope_k = list(
       title = "ROPE (± standardized effect)",
