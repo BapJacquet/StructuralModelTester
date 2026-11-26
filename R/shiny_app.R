@@ -213,7 +213,7 @@ smt_ui <- function() {
               shiny::numericInput(
                 "bayes_rope_k",
                 label = smt_label_with_help(
-                  "ROPE (± fraction of prior SD)",
+                  "ROPE (± standardized effect)",
                   "bayes_rope_k"
                 ),
                 value = 0.1, min = 0.01, max = 1, step = 0.01

@@ -720,7 +720,9 @@ fit_joint_brms_path <- function(jobs, state, brms_args = NULL) {
 #'
 #' Same graph and data contract as [fit_pvalue_model()]. `ci` is the HDI mass
 #' (default 0.95). The ROPE for each slope is
-#' `[-rope_k * prior_sd, +rope_k * prior_sd]` from the link's Expected SD.
+#' `± rope_k × sd(y) / sd(x)` on the coefficient scale (data SDs), i.e. a
+#' half-width of `rope_k` on the fully standardized effect
+#' `b × sd(x) / sd(y)` (Kruschke-style default `rope_k = 0.1`).
 #' Exploratory links are excluded when the HDI is not entirely outside the
 #' ROPE. Confirmatory links stay in the model and are muted in that case.
 #'

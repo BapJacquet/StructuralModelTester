@@ -1,5 +1,50 @@
 # Pedagogical field help: "?" icons open a modal comparing analysis options.
 
+#' Shared APA (7th) reference strings for field-help Sources blocks
+#'
+#' Topics list keys under `$sources`; the modal resolves them here so citations
+#' stay consistent across Analysis / Results help.
+#' @keywords internal
+smt_help_apa_references <- function() {
+  list(
+    kruschke_2015_dbda = paste(
+      "Kruschke, J. K. (2015).",
+      "Doing Bayesian data analysis: A tutorial with R, JAGS, and Stan (2nd ed.).",
+      "Academic Press."
+    ),
+    kruschke_2018_rope = paste(
+      "Kruschke, J. K. (2018).",
+      "Rejecting or accepting parameter values in Bayesian estimation.",
+      "Advances in Methods and Practices in Psychological Science, 1(2), 270–280.",
+      "https://doi.org/10.1177/2515245918771304"
+    ),
+    makowski_2019_indices = paste(
+      "Makowski, D., Ben-Shachar, M. S., Chen, S. H. A., & Lüdecke, D. (2019).",
+      "Indices of effect existence and significance in the Bayesian framework.",
+      "Frontiers in Psychology, 10, Article 2767.",
+      "https://doi.org/10.3389/fpsyg.2019.02767"
+    )
+  )
+}
+
+#' Resolve topic `$sources` keys (or raw APA strings) to display lines
+#' @keywords internal
+smt_help_format_sources <- function(sources) {
+  sources <- as.character(sources %||% character())
+  sources <- sources[nzchar(sources)]
+  if (!length(sources)) return(character())
+  catalog <- smt_help_apa_references()
+  vapply(sources, function(key) {
+    hit <- catalog[[key]]
+    if (!is.null(hit) && nzchar(as.character(hit)[[1]])) {
+      as.character(hit)[[1]]
+    } else {
+      # Allow a full APA string inline when no catalog key exists yet
+      key
+    }
+  }, character(1), USE.NAMES = FALSE)
+}
+
 #' Catalog of analysis-field help topics
 #' @keywords internal
 smt_field_help_topics <- function() {
@@ -203,16 +248,20 @@ smt_field_help_topics <- function() {
       )
     ),
     bayes_rope_k = list(
-      title = "ROPE width",
+      title = "ROPE (± standardized effect)",
       lead = paste(
-        "The region of practical equivalence around 0 is",
-        "± (k × Expected SD) for that link. Effects inside the ROPE are treated",
-        "as negligible for HDI+ROPE decisions."
+        "The region of practical equivalence (ROPE) around 0 uses a half-width of",
+        "k on the fully standardized effect b × sd(x) / sd(y). On the raw",
+        "coefficient that is ± k × sd(y) / sd(x), with sd(y) the outcome’s data SD",
+        "and sd(x) the predictor column’s SD on the design matrix.",
+        "Together with the HDI this is Kruschke’s (2018) HDI+ROPE rule: whole HDI",
+        "outside → non-negligible; wholly inside → practically equivalent to zero;",
+        "otherwise undecided."
       ),
       options = list(
         list(
           label = "Smaller k (tighter ROPE)",
-          summary = "Only tiny effects count as negligible.",
+          summary = "Only tiny standardized effects count as negligible.",
           pros = c("Easier to “reject” the ROPE (claim a non-negligible effect)."),
           cons = c(
             "May treat substantively tiny slopes as meaningful.",
@@ -221,16 +270,33 @@ smt_field_help_topics <- function() {
         ),
         list(
           label = "k = 0.1 (default)",
-          summary = "With Expected SD = 1, ROPE = [−0.1, 0.1].",
-          pros = c("Transparent default tied to your prior SD."),
-          cons = c("Still arbitrary unless it matches your “negligible” scale.")
+          summary = paste(
+            "Half of Cohen’s conventional “small” effect on a standardized scale",
+            "(Kruschke, 2015, 2018; Makowski et al., 2019). With sd(x) = sd(y) = 1,",
+            "the raw ROPE is [−0.1, 0.1]."
+          ),
+          pros = c("Matches the common ±0.1 standardized-effect illustration."),
+          cons = c(
+            "For a 0/1 dummy, |b| × sd(x) / sd(y) differs from Cohen’s d = |b| / sd(y)",
+            "by the factor sd(x) = √[p(1−p)].",
+            "Still a default — prefer a domain-specific negligible effect when you have one."
+          )
         ),
         list(
           label = "Larger k (wider ROPE)",
-          summary = "Larger effects can still count as practically zero.",
+          summary = "Larger standardized effects can still count as practically zero.",
           pros = c("Harder to claim support; favors caution."),
           cons = c("May hide small-but-real effects you care about.")
         )
+      ),
+      note = paste(
+        "sd(y) is the outcome’s data SD (latent-η scale for binary outcomes).",
+        "sd(x) is the SD of that term’s design-matrix column."
+      ),
+      sources = c(
+        "kruschke_2015_dbda",
+        "kruschke_2018_rope",
+        "makowski_2019_indices"
       )
     ),
     ic_criterion = list(
@@ -754,22 +820,24 @@ path_coefficients_column_help_catalog <- function() {
     `ROPE%` = list(
       summary = paste(
         "Percent of posterior draws that fall inside the region of practical equivalence (ROPE)",
-        "around 0 — by default ± k × Expected SD for that link."
+        "around 0 — by default ± k × sd(y) / sd(x) on the raw coefficient",
+        "(half-width k on the standardized effect b × sd(x) / sd(y))."
       ),
       details = c(
-        "ROPE operationalizes “negligibly different from zero” on the scale of your Expected SD prior.",
+        "ROPE operationalizes “negligibly different from zero” on a standardized-effect",
+        "scale built from the data SDs.",
         "High ROPE% means much of the posterior is practically null under that band.",
         "Low ROPE% means little posterior mass is considered negligible."
       ),
       pros_title = "How to read it",
       pros = c(
         "Use with the HDI: mass in ROPE and whether the HDI clears the ROPE answer different questions.",
-        "Compare ROPE% across links only if their Expected SDs (hence ROPE widths) are comparable."
+        "With a shared k, ROPE% is comparable across links on a common standardized metric."
       ),
       cons_title = "Caveats",
       cons = c(
-        "ROPE% depends entirely on k and Expected SD — change the prior SD and the percent moves.",
-        "It is not “probability the null is true”; it is mass inside a user-chosen indifference zone."
+        "ROPE% depends on k and the data SDs.",
+        "It is mass inside a user-chosen indifference zone, not a posterior probability that the null is true."
       )
     ),
     ROPE = list(
@@ -816,7 +884,8 @@ path_coefficients_column_help_catalog <- function() {
       cons_title = "Caveats",
       cons = c(
         "Savage–Dickey is sensitive to the prior height at 0 — a very diffuse Expected SD can inflate BF10.",
-        "If prior density at 0 is tiny, the BF can become unstable or undefined (blank / Inf).",
+        "If prior density at 0 is tiny, the BF can become unstable or undefined (blank).",
+        "When the posterior density at 0 is ~0, the table shows a capped value such as >+20 instead of Inf.",
         "Do not treat log BF10 as a signed effect size; Estimate + HDI still carry magnitude."
       )
     ),
@@ -1134,6 +1203,21 @@ smt_field_help_modal_from_topic <- function(topic, topic_id = "help") {
       shiny::div(class = opts_class, body),
       if (!is.null(topic$note) && nzchar(topic$note)) {
         shiny::div(class = "smt-help-note", topic$note)
+      },
+      {
+        src_lines <- smt_help_format_sources(topic$sources)
+        if (length(src_lines)) {
+          shiny::div(
+            class = "smt-help-sources",
+            shiny::div(class = "smt-help-sources-title", "Sources"),
+            shiny::tags$ol(
+              class = "smt-help-sources-list",
+              lapply(src_lines, function(line) {
+                shiny::tags$li(class = "smt-help-sources-item", line)
+              })
+            )
+          )
+        }
       }
     )
   )

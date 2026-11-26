@@ -2840,3 +2840,37 @@ body.smt-resizing-v * {
   color: var(--smt-muted);
   line-height: 1.4;
 }
+
+.smt-help-sources {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--smt-border);
+}
+
+.smt-help-sources-title {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--smt-muted);
+  margin-bottom: 8px;
+}
+
+.smt-help-sources-list {
+  margin: 0;
+  padding-left: 1.25em;
+  color: var(--smt-text);
+}
+
+.smt-help-sources-item {
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--smt-muted);
+  margin-bottom: 6px;
+  /* APA hanging-indent feel without fighting the <ol> marker */
+  padding-left: 0.35em;
+}
+
+.smt-help-sources-item:last-child {
+  margin-bottom: 0;
+}

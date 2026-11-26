@@ -42,6 +42,16 @@ test_that("edge priors map onto linear and polynomial terms", {
   expect_equal(filled$prior[filled$class == "Intercept"], "(flat)")
 })
 
+test_that("format_log_bf10 caps Inf / huge values", {
+  fmt <- StructuralModelTester:::format_log_bf10
+  expect_equal(fmt(Inf), ">+20")
+  expect_equal(fmt(-Inf), "<-20")
+  expect_equal(fmt(25), ">+20")
+  expect_equal(fmt(-25), "<-20")
+  expect_equal(fmt(1.234), "+1.23")
+  expect_equal(fmt(NA_real_), "")
+})
+
 test_that("HDI, pd, ROPE, and log BF10 replace p on the canvas and in the table", {
   hdi <- unname(StructuralModelTester:::hdi_of(c(1, 2, 3, 4, 5), ci = 0.6))
   expect_equal(hdi, c(1, 3))
@@ -200,12 +210,22 @@ test_that("brms fit uses the link prior and HDI + ROPE", {
   expect_true(is.na(row$pvalue))
   expect_false(grepl("p=", res$state$edges$label[[1]], fixed = TRUE))
   expect_match(res$state$edges$label[[1]], "\\[")
+  # ROPE follows data SDs (±k·sy/sx), not Expected SD (0.5 here)
+  expect_true(is.finite(row$rope_low) && is.finite(row$rope_high))
+  expect_gt(abs(row$rope_high[[1]]), 0.08)
+  expect_lt(abs(as.numeric(row$rope_high[[1]]) - 0.1 * stats::sd(y) / stats::sd(x)), 0.05)
 
   info <- StructuralModelTester:::edge_bayes_param_info(
     res, st, st$edges$id[[1]], degree = 1L
   )
   expect_false(is.null(info))
   expect_gt(length(info$draws), 10L)
+  expect_true(is.finite(info$sx) && is.finite(info$sy))
+  expect_equal(
+    unname(info$rope),
+    unname(StructuralModelTester:::rope_bounds_from_std_effect(info$sy, info$sx, 0.1)),
+    tolerance = 1e-8
+  )
   expect_true(is.finite(info$summary$log_bf10) || is.infinite(info$summary$log_bf10))
   expect_true(is.finite(info$summary$kl_prior_post) && info$summary$kl_prior_post >= 0)
   p_eff <- ggplot2::ggplot() + ggplot2::theme_void()

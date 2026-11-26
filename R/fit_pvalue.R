@@ -2938,12 +2938,6 @@ mediation_bayes_row <- function(to, from, level, sm, ci = 0.95) {
   } else {
     ""
   }
-  fmt_bf <- function(b) {
-    if (is.infinite(b) && b > 0) return("Inf")
-    if (is.infinite(b) && b < 0) return("-Inf")
-    if (!is.finite(b)) return("")
-    sprintf("%+.2f", b)
-  }
   d <- data.frame(
     To = to, From = from, Level = level,
     Estimate = round(as.numeric(sm$est), 3),
@@ -2963,7 +2957,7 @@ mediation_bayes_row <- function(to, from, level, sm, ci = 0.95) {
   } else {
     ""
   }
-  d[["log BF10"]] <- fmt_bf(sm$log_bf10)
+  d[["log BF10"]] <- format_log_bf10(sm$log_bf10)
   d[["KL"]] <- format_bayes_kl(sm$kl_prior_post)
   d[["SD\u2193"]] <- format_bayes_sd_narrow(sm$post_narrow)
   d
@@ -3156,7 +3150,14 @@ mediation_effects_table_bayes <- function(state, chains, slopes, result) {
       info_a$prior_mean, info_a$prior_sd,
       info_b$prior_mean, info_b$prior_sd
     )
-    rope <- rope_bounds_from_prior(pr_ab$sd, rope_k)
+    # Standardized indirect: (a·sx/sm)·(b·sm/sy) = a·b·sx/sy → ROPE ±k·sy/sx
+    sx_ab <- info_a$sx
+    sy_ab <- info_b$sy
+    rope <- if (is.finite(sx_ab) && is.finite(sy_ab)) {
+      rope_bounds_from_std_effect(sy_ab, sx_ab, rope_k)
+    } else {
+      rope_bounds_from_std_effect(1, 1, rope_k)
+    }
     sm <- bayes_term_summary(
       draws_ab, rope = rope, ci = ci,
       prior_mean = pr_ab$mean, prior_sd = pr_ab$sd
@@ -3171,7 +3172,8 @@ mediation_effects_table_bayes <- function(state, chains, slopes, result) {
       from = ch$from, to = ch$to,
       from_lab = ch$from_lab, to_lab = ch$to_lab,
       draws_ab = draws_ab,
-      prior_mean = pr_ab$mean, prior_sd = pr_ab$sd
+      prior_mean = pr_ab$mean, prior_sd = pr_ab$sd,
+      sx = sx_ab, sy = sy_ab
     )
   }
   if (!length(rows)) return(estimates_table_empty("none"))
@@ -3192,6 +3194,8 @@ mediation_effects_table_bayes <- function(state, chains, slopes, result) {
     draws_parts <- lapply(chs, function(ch) ch$draws_ab)
     prior_m <- sum(vapply(chs, function(ch) ch$prior_mean, numeric(1)))
     prior_v <- sum(vapply(chs, function(ch) ch$prior_sd^2, numeric(1)))
+    sx_tot <- chs[[1]]$sx
+    sy_tot <- chs[[1]]$sy
     if (nrow(direct) && !is.na(direct$edge_id[[1]]) &&
           nzchar(as.character(direct$edge_id[[1]]))) {
       info_d <- edge_bayes_param_info(result, state, direct$edge_id[[1]])
@@ -3199,6 +3203,8 @@ mediation_effects_table_bayes <- function(state, chains, slopes, result) {
         draws_parts <- c(list(info_d$draws), draws_parts)
         prior_m <- prior_m + as.numeric(info_d$prior_mean)
         prior_v <- prior_v + as.numeric(info_d$prior_sd)^2
+        if (is.finite(info_d$sx)) sx_tot <- info_d$sx
+        if (is.finite(info_d$sy)) sy_tot <- info_d$sy
       }
     }
     aligned <- do.call(align_posterior_draws, draws_parts)
@@ -3206,7 +3212,11 @@ mediation_effects_table_bayes <- function(state, chains, slopes, result) {
     draws_tot <- Reduce(`+`, aligned)
     prior_sd <- sqrt(max(0, prior_v))
     if (!is.finite(prior_sd) || prior_sd <= 0) prior_sd <- 1
-    rope <- rope_bounds_from_prior(prior_sd, rope_k)
+    rope <- if (is.finite(sx_tot) && is.finite(sy_tot)) {
+      rope_bounds_from_std_effect(sy_tot, sx_tot, rope_k)
+    } else {
+      rope_bounds_from_std_effect(1, 1, rope_k)
+    }
     sm <- bayes_term_summary(
       draws_tot, rope = rope, ci = ci,
       prior_mean = prior_m, prior_sd = prior_sd
@@ -3318,13 +3328,10 @@ estimates_table <- function(state, estimates = NULL, conf_adjust = "none",
           )
         }
         if ("log_bf10" %in% names(est)) {
-          # Natural log of Savage–Dickey BF10 vs θ = 0
-          main[["log BF10"]] <- vapply(est$log_bf10, function(b) {
-            if (is.infinite(b) && b > 0) return("Inf")
-            if (is.infinite(b) && b < 0) return("-Inf")
-            if (!is.finite(b)) return("")
-            sprintf("%+.2f", b)
-          }, character(1))
+          # Natural log of Savage–Dickey BF10 vs θ = 0 (Inf → capped ">+20")
+          main[["log BF10"]] <- vapply(
+            est$log_bf10, format_log_bf10, character(1)
+          )
         }
         if ("kl_prior_post" %in% names(est)) {
           # KL(posterior || prior) in nats; low values highlighted in Results

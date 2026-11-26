@@ -722,7 +722,11 @@ brms_coef_table <- function(fit, ci = 0.95, rope_k = 0.1, term_priors = NULL) {
     } else {
       1
     }
-    rope <- rope_bounds_from_prior(prior_sd, rope_k)
+    rope <- if (identical(nm, "(Intercept)")) {
+      rope_bounds_from_std_effect(1, 1, rope_k)
+    } else {
+      rope_bounds_for_fit_term(fit, nm, rope_k)
+    }
     sm <- bayes_term_summary(
       draws, rope = rope, ci = ci,
       prior_mean = prior_mean, prior_sd = prior_sd
@@ -779,28 +783,17 @@ path_design_col_for_term <- function(fit, term, mm_names) {
   NA_character_
 }
 
-#' Standardized coefficients for lm / glm / merMod / brms terms (excl. intercept)
-#'
-#' Continuous / dummy predictors: `b * sd(x) / sd(y)` on the design matrix.
-#' glm / glmer: `b * sd(x) / sqrt(var(η) + π²/3)` (latent-y style).
-#' Mixed models use the same observed-y (or latent-η) scaling as the fixed part.
+#' Outcome scale SD for standardization / ROPE (`sd(y)` or latent-η)
 #' @keywords internal
-standardized_term_coefs <- function(fit) {
-  cf <- path_fixed_coefs(fit)
-  out <- setNames(rep(NA_real_, length(cf)), names(cf))
-  mm <- path_design_matrix(fit)
-  if (is.null(mm) || !ncol(mm)) return(out)
-  mm_names <- colnames(mm)
-
+path_outcome_scale_sd <- function(fit) {
+  sy <- NA_real_
   if (inherits(fit, "glmerMod")) {
     eta <- tryCatch(
       stats::predict(fit, type = "link", re.form = NULL),
       error = function(e) NULL
     )
-    sy <- if (!is.null(eta) && length(eta)) {
-      sqrt(stats::var(as.numeric(eta), na.rm = TRUE) + (pi^2) / 3)
-    } else {
-      NA_real_
+    if (!is.null(eta) && length(eta)) {
+      sy <- sqrt(stats::var(as.numeric(eta), na.rm = TRUE) + (pi^2) / 3)
     }
   } else if (inherits(fit, "glm")) {
     eta <- fit$linear.predictors
@@ -808,7 +801,6 @@ standardized_term_coefs <- function(fit) {
   } else if (inherits(fit, "brmsfit")) {
     y <- brms_observed_y(fit)
     sy <- if (length(y)) stats::sd(as.numeric(y), na.rm = TRUE) else NA_real_
-    # Bernoulli / binomial: latent-scale standardization when link is logit/probit
     fam <- tryCatch(brms_view_family(fit), error = function(e) NULL)
     fam_nm <- as.character(fam$family %||% "")[[1]]
     if (identical(fam_nm, "bernoulli") || identical(fam_nm, "binomial")) {
@@ -827,13 +819,50 @@ standardized_term_coefs <- function(fit) {
     )
     sy <- if (is.null(y)) NA_real_ else stats::sd(as.numeric(y), na.rm = TRUE)
   }
-  if (!is.finite(sy) || sy <= 0) sy <- 1
+  if (!is.finite(sy) || sy <= 0) return(NA_real_)
+  as.numeric(sy)
+}
 
+#' Design-matrix SD for one coefficient column
+#' @keywords internal
+path_term_predictor_sd <- function(fit, term) {
+  mm <- path_design_matrix(fit)
+  if (is.null(mm) || !ncol(mm)) return(NA_real_)
+  col <- path_design_col_for_term(fit, term, colnames(mm))
+  if (is.na(col)) return(NA_real_)
+  sx <- stats::sd(mm[, col], na.rm = TRUE)
+  if (!is.finite(sx) || sx <= 0) return(NA_real_)
+  as.numeric(sx)
+}
+
+#' ROPE bounds for one fitted term on the standardized-effect scale
+#'
+#' Half-width = `rope_k × sd(y) / sd(x)`. Falls back to `± rope_k` when SDs
+#' are unavailable (unit-standardized assumption).
+#' @keywords internal
+rope_bounds_for_fit_term <- function(fit, term, rope_k = 0.1) {
+  sy <- path_outcome_scale_sd(fit)
+  sx <- path_term_predictor_sd(fit, term)
+  if (!is.finite(sy) || !is.finite(sx)) {
+    return(rope_bounds_from_std_effect(1, 1, rope_k))
+  }
+  rope_bounds_from_std_effect(sy, sx, rope_k)
+}
+
+#' Standardized coefficients for lm / glm / merMod / brms terms (excl. intercept)
+#'
+#' Continuous / dummy predictors: `b * sd(x) / sd(y)` on the design matrix.
+#' glm / glmer: `b * sd(x) / sqrt(var(η) + π²/3)` (latent-y style).
+#' Mixed models use the same observed-y (or latent-η) scaling as the fixed part.
+#' @keywords internal
+standardized_term_coefs <- function(fit) {
+  cf <- path_fixed_coefs(fit)
+  out <- setNames(rep(NA_real_, length(cf)), names(cf))
+  sy <- path_outcome_scale_sd(fit)
+  if (!is.finite(sy) || sy <= 0) sy <- 1
   for (nm in names(cf)) {
     if (identical(nm, "(Intercept)")) next
-    col <- path_design_col_for_term(fit, nm, mm_names)
-    if (is.na(col)) next
-    sx <- stats::sd(mm[, col], na.rm = TRUE)
+    sx <- path_term_predictor_sd(fit, nm)
     if (!is.finite(sx) || sx <= 0) next
     out[[nm]] <- unname(cf[[nm]]) * sx / sy
   }

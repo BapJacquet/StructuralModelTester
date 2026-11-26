@@ -33,10 +33,31 @@ pd_of <- function(x) {
   mean(sign(x) == sign(med))
 }
 
-#' ROPE half-width from a link's prior SD
+#' ROPE on the raw coefficient for a standardized effect-size half-width
 #'
-#' Default: `rope_k * prior_sd` around 0. With the usual Expected SD of 1 and
-#' `rope_k = 0.1`, the ROPE is [-0.1, 0.1].
+#' Kruschke-style defaults (e.g. `rope_k = 0.1`) are stated for a standardized
+#' effect: `|b| × sd(x) / sd(y) < rope_k`. On the unstandardized coefficient
+#' that is `± rope_k × sd(y) / sd(x)`, using the **data** (design-matrix) SDs —
+#' not the Expected prior SD and not the SE of `b`.
+#'
+#' @param sy Outcome scale SD (`sd(y)`, or latent-η scale for binary).
+#' @param sx Predictor column SD on the design matrix.
+#' @keywords internal
+rope_bounds_from_std_effect <- function(sy, sx, rope_k = 0.1) {
+  sy <- suppressWarnings(as.numeric(sy)[[1]])
+  sx <- suppressWarnings(as.numeric(sx)[[1]])
+  k <- suppressWarnings(as.numeric(rope_k)[[1]])
+  if (!is.finite(k) || k <= 0) k <- 0.1
+  if (!is.finite(sy) || sy <= 0) sy <- 1
+  if (!is.finite(sx) || sx <= 0) sx <- 1
+  hw <- k * sy / sx
+  c(low = -hw, high = hw)
+}
+
+#' Fallback ROPE when only a prior SD is available (legacy / no design matrix)
+#'
+#' Prefer [rope_bounds_from_std_effect()] / [rope_bounds_for_fit_term()] whenever
+#' data SDs exist. Kept for mediation product priors and unit tests without a fit.
 #' @keywords internal
 rope_bounds_from_prior <- function(prior_sd, rope_k = 0.1) {
   sd <- as.numeric(prior_sd)
@@ -217,7 +238,7 @@ brms_term_draws <- function(fit, term) {
   as.numeric(dm[, col])
 }
 
-#' Build per-term ROPE bounds from Expected coefficients
+#' Build per-term ROPE bounds (legacy prior-SD fallback; prefer fit-based ROPE)
 #' @keywords internal
 brms_rope_by_term <- function(state, preds, term_meta, rope_k = 0.1) {
   term_meta <- term_meta %||% list()
@@ -261,6 +282,25 @@ bayes_attention_html <- function(txt, title) {
     htmltools::htmlEscape(as.character(title %||% ""), attribute = TRUE),
     htmltools::htmlEscape(txt)
   )
+}
+
+#' Format Savage–Dickey log BF10 for tables / captions
+#'
+#' Infinite (or huge) values arise when the posterior density at the null is
+#' ~0. Show a capped inequality instead of `Inf` / `∞` (e.g. `>+20`).
+#' @keywords internal
+format_log_bf10 <- function(b, cap = 20) {
+  b <- suppressWarnings(as.numeric(b))
+  if (!length(b) || is.na(b[[1]])) return("")
+  b <- b[[1]]
+  cap <- suppressWarnings(as.numeric(cap)[[1]])
+  if (!is.finite(cap) || cap <= 0) cap <- 20
+  if (is.infinite(b) && b > 0) return(sprintf(">%+.0f", cap))
+  if (is.infinite(b) && b < 0) return(sprintf("<%+.0f", -cap))
+  if (!is.finite(b)) return("")
+  if (b > cap) return(sprintf(">%+.0f", cap))
+  if (b < -cap) return(sprintf("<%+.0f", -cap))
+  sprintf("%+.2f", b)
 }
 
 #' Format KL for path-coef tables; highlight low learning
@@ -373,15 +413,15 @@ posterior_pd <- function(x) {
   mean(sign(x) == sign(med))
 }
 
-#' Default ROPE half-width: `rope_k * prior_sd` around 0
+#' Default ROPE half-width on a unit-standardized scale: `± rope_k`
+#'
+#' Used when no `sd(y)` / `sd(x)` are supplied. Prefer data-scale helpers.
 #' @keywords internal
-rope_from_prior_sd <- function(prior_sd, rope_k = 0.1) {
-  sd <- as.numeric(prior_sd)
+rope_from_prior_sd <- function(prior_sd = 1, rope_k = 0.1) {
+  # Ignore prior_sd for the decision band; keep the argument for call-site compat.
   k <- as.numeric(rope_k)
-  if (!is.finite(sd) || sd <= 0) sd <- 1
   if (!is.finite(k) || k <= 0) k <- 0.1
-  half <- k * sd
-  c(low = -half, high = half)
+  c(low = -k, high = k)
 }
 
 #' Share of draws inside the ROPE
@@ -490,11 +530,18 @@ brms_coef_table <- function(fit, ci = 0.95, rope_k = 0.1, term_priors = NULL) {
     } else {
       list(mean = 0, sd = 1)
     }
+    rope <- if (identical(nm, "(Intercept)")) {
+      rope_bounds_from_std_effect(1, 1, rope_k)
+    } else {
+      rope_bounds_for_fit_term(fit, nm, rope_k)
+    }
     idx <- bayes_coef_indices(
       d, ci = ci,
       prior_mean = pr$mean %||% 0,
       prior_sd = pr$sd %||% 1,
-      rope_k = rope_k
+      rope_k = rope_k,
+      rope_low = rope[["low"]],
+      rope_high = rope[["high"]]
     )
     fx$ci_low[[i]] <- idx$ci_low
     fx$ci_high[[i]] <- idx$ci_high

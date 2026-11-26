@@ -48,7 +48,13 @@ edge_bayes_param_info <- function(result, state, edge_id, degree = 1L) {
   prior_mean <- if (degree <= 1L) pr$mean else if (degree == 2L) pr$mean2 else pr$mean3
   prior_sd <- if (degree <= 1L) pr$sd else if (degree == 2L) pr$sd2 else pr$sd3
   rope_k <- as.numeric(result$rope_k %||% fit$smt_rope_k %||% 0.1)
-  rope <- rope_bounds_from_prior(prior_sd, rope_k)
+  sy <- path_outcome_scale_sd(fit)
+  sx <- path_term_predictor_sd(fit, term)
+  rope <- if (is.finite(sy) && is.finite(sx)) {
+    rope_bounds_from_std_effect(sy, sx, rope_k)
+  } else {
+    rope_bounds_for_fit_term(fit, term, rope_k)
+  }
   ci <- as.numeric(result$ci_level %||% fit$smt_ci %||% 0.95)
   sm <- bayes_term_summary(
     draws, rope = rope, ci = ci,
@@ -61,6 +67,8 @@ edge_bayes_param_info <- function(result, state, edge_id, degree = 1L) {
     draws = draws,
     prior_mean = as.numeric(prior_mean),
     prior_sd = as.numeric(prior_sd),
+    sx = sx,
+    sy = sy,
     rope = rope,
     rope_k = rope_k,
     ci = ci,
@@ -115,13 +123,10 @@ bayes_density_panel <- function(kind = c("prior", "posterior"),
     }
     pd_txt <- if (is.finite(pd)) sprintf("pd=%.0f%%", 100 * pd) else "pd=—"
     rp_txt <- if (is.finite(rope_pct)) sprintf("ROPE=%.0f%%", 100 * rope_pct) else "ROPE=—"
-    bf_txt <- if (is.infinite(log_bf10) && log_bf10 > 0) {
-      "log BF\u2081\u2080=\u221E"
-    } else if (is.infinite(log_bf10) && log_bf10 < 0) {
-      "log BF\u2081\u2080=-\u221E"
-    } else if (is.finite(log_bf10)) {
-      # Natural log Savage–Dickey BF10; >0 favors H1
-      sprintf("log BF\u2081\u2080=%+.2f", log_bf10)
+    bf_fmt <- format_log_bf10(log_bf10)
+    bf_txt <- if (nzchar(bf_fmt)) {
+      # Natural log Savage–Dickey BF10; >0 favors H1 (Inf → capped ">+20")
+      paste0("log BF\u2081\u2080=", bf_fmt)
     } else {
       NULL
     }
