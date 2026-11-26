@@ -94,3 +94,23 @@ test_that("points_mode none still draws an emmeans curve", {
   expect_s3_class(p, "ggplot")
   expect_false(identical(p$labels$title, "No data at covariate reference"))
 })
+
+test_that("emmeans_summary_ci_bounds reads brms HPD columns", {
+  s_hpd <- data.frame(
+    emmean = c(60, 62),
+    lower.HPD = c(58, 60.5),
+    upper.HPD = c(62, 63.5)
+  )
+  b <- StructuralModelTester:::emmeans_summary_ci_bounds(s_hpd, "emmean")
+  expect_equal(b$lo, c(58, 60.5))
+  expect_equal(b$hi, c(62, 63.5))
+
+  s_cl <- data.frame(
+    emmean = 10,
+    lower.CL = 9,
+    upper.CL = 11
+  )
+  b2 <- StructuralModelTester:::emmeans_summary_ci_bounds(s_cl, "emmean")
+  expect_equal(b2$lo, 9)
+  expect_equal(b2$hi, 11)
+})

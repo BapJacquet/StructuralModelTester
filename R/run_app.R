@@ -160,7 +160,8 @@ run_app <- function(launch.browser = TRUE, data = NULL, debug = FALSE, ...) {
   options(smt.debug.console = isTRUE(debug))
   message(
     "Structural Model Tester: app is running. ",
-    "Stop it from this R console with Esc (RStudio / Positron) or Ctrl+C (terminal)."
+    "Quit from the app (Quit) or stop this R console with Esc ",
+    "(RStudio / Positron) or Ctrl+C (terminal)."
   )
   # TRUE → soft-fail launcher (missing browser must not abort shiny::runApp)
   lb <- if (isTRUE(launch.browser)) smt_launch_browser else launch.browser

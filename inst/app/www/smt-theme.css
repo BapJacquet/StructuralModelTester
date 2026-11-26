@@ -226,6 +226,22 @@ html, body {
   border-color: #e2b6b6 !important;
 }
 
+.smt-btn-danger-solid,
+.smt-top-actions .smt-btn-danger-solid,
+#quit_app {
+  background: var(--smt-danger) !important;
+  border-color: var(--smt-danger) !important;
+  color: #fff !important;
+}
+
+.smt-btn-danger-solid:hover,
+.smt-top-actions .smt-btn-danger-solid:hover,
+#quit_app:hover {
+  background: #9a3030 !important;
+  border-color: #9a3030 !important;
+  color: #fff !important;
+}
+
 .smt-btn-block {
   display: block;
   width: 100%;
@@ -265,6 +281,29 @@ html, body {
 .smt-version-update {
   color: #9a5b00;
   cursor: help;
+}
+
+.smt-version-update-btn,
+.smt-view-toggle .smt-version-update-btn {
+  font-family: var(--smt-font) !important;
+  font-size: 12px !important;
+  font-weight: 700 !important;
+  height: auto !important;
+  min-height: 0 !important;
+  padding: 3px 8px !important;
+  background: #fff6e8 !important;
+  border-color: #e0b56a !important;
+  color: #9a5b00 !important;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  box-shadow: none !important;
+}
+
+.smt-version-update-btn:hover,
+.smt-view-toggle .smt-version-update-btn:hover {
+  background: #ffe9c4 !important;
+  border-color: #c9922e !important;
+  color: #7a4500 !important;
 }
 
 .smt-view-toggle .shiny-options-group {

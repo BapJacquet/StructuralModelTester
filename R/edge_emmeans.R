@@ -252,6 +252,37 @@ emmeans_focal_at <- function(fit, focal, x_grid) {
   at
 }
 
+#' Interval columns from an emmeans `summary()` data frame
+#'
+#' lm/glm use `lower.CL` / `upper.CL`; asymptotic GLMs use `asymp.LCL` /
+#' `asymp.UCL`; brms (Bayesian) emmeans use `lower.HPD` / `upper.HPD`.
+#' @keywords internal
+emmeans_summary_ci_bounds <- function(s, ycol) {
+  lo <- if ("lower.CL" %in% names(s)) {
+    s$lower.CL
+  } else if ("asymp.LCL" %in% names(s)) {
+    s$asymp.LCL
+  } else if ("lower.HPD" %in% names(s)) {
+    s$lower.HPD
+  } else if ("lower.HDI" %in% names(s)) {
+    s$lower.HDI
+  } else {
+    s[[ycol]]
+  }
+  hi <- if ("upper.CL" %in% names(s)) {
+    s$upper.CL
+  } else if ("asymp.UCL" %in% names(s)) {
+    s$asymp.UCL
+  } else if ("upper.HPD" %in% names(s)) {
+    s$upper.HPD
+  } else if ("upper.HDI" %in% names(s)) {
+    s$upper.HDI
+  } else {
+    s[[ycol]]
+  }
+  list(lo = as.numeric(lo), hi = as.numeric(hi))
+}
+
 #' emmeans prediction curve / level means for a focal predictor
 #'
 #' @return data.frame with `x`, `y`, `ymin`, `ymax` (and optional `x_lab`), or NULL.
@@ -310,20 +341,9 @@ emmeans_edge_curve <- function(fit, focal, hold_at = list(),
   } else {
     return(NULL)
   }
-  lo <- if ("lower.CL" %in% names(s)) {
-    s$lower.CL
-  } else if ("asymp.LCL" %in% names(s)) {
-    s$asymp.LCL
-  } else {
-    s[[ycol]]
-  }
-  hi <- if ("upper.CL" %in% names(s)) {
-    s$upper.CL
-  } else if ("asymp.UCL" %in% names(s)) {
-    s$asymp.UCL
-  } else {
-    s[[ycol]]
-  }
+  bounds <- emmeans_summary_ci_bounds(s, ycol)
+  lo <- bounds$lo
+  hi <- bounds$hi
 
   x_raw <- s[[focal]]
   x_num <- suppressWarnings(as.numeric(x_raw))

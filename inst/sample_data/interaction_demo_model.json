@@ -79,7 +79,7 @@
       "factor_ordered": false,
       "sim_mean": 0,
       "sim_sd": 1,
-      "sim_intercept": 0,
+      "sim_intercept": 66,
       "sim_resid_sd": 8,
       "sim_var_kind": "continuous",
       "sim_design_mode": "inter",

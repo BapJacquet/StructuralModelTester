@@ -283,3 +283,191 @@ smt_update_check <- function(timeout_sec = 8,
   }
   empty("Up to date.", source = "version", repo = repo, remote_version = remote_ver)
 }
+
+#' Which helper can install from GitHub (`remotes` or `devtools`)
+#'
+#' Prefers `remotes` when both are installed.
+#' @return `"remotes"`, `"devtools"`, or `NA_character_`
+#' @keywords internal
+smt_github_install_backend <- function() {
+  if (requireNamespace("remotes", quietly = TRUE)) return("remotes")
+  if (requireNamespace("devtools", quietly = TRUE)) return("devtools")
+  NA_character_
+}
+
+#' Install a GitHub repo via remotes or devtools
+#' @keywords internal
+smt_install_github <- function(repo, ref = "main") {
+  backend <- smt_github_install_backend()
+  if (is.na(backend)) {
+    stop(
+      "Neither 'remotes' nor 'devtools' is installed. ",
+      "Install one with install.packages(\"remotes\") ",
+      "(or install.packages(\"devtools\")).",
+      call. = FALSE
+    )
+  }
+  repo <- as.character(repo %||% "")[1]
+  ref <- as.character(ref %||% "main")[1]
+  if (identical(backend, "remotes")) {
+    remotes::install_github(
+      repo,
+      ref = ref,
+      upgrade = "never",
+      quiet = TRUE,
+      force = TRUE
+    )
+  } else {
+    # Same API surface for install_github on current devtools
+    devtools::install_github(
+      repo,
+      ref = ref,
+      upgrade = "never",
+      quiet = TRUE,
+      force = TRUE
+    )
+  }
+  backend
+}
+
+#' Apply a pending update (git pull and/or install from GitHub)
+#'
+#' Prefer a fast-forward `git pull` when the package root is a clean-enough
+#' clone. Otherwise (or if pull fails) install with `remotes::install_github()`
+#' or `devtools::install_github()` (whichever is available). The running Shiny
+#' session should be stopped afterward so the user can call `run_app()` again.
+#'
+#' @param info List from [smt_update_check()].
+#' @param root Optional package / clone root.
+#' @return list(`ok`, `message`, `method`)
+#' @keywords internal
+smt_apply_update <- function(info, root = NULL) {
+  fail <- function(msg, method = NA_character_) {
+    list(ok = FALSE, message = as.character(msg %||% "")[1], method = method)
+  }
+  if (is.null(info) || !isTRUE(info$update_available)) {
+    return(fail("No update is available."))
+  }
+
+  if (is.null(root) || !nzchar(as.character(root)[1])) {
+    root <- tryCatch(smt_find_pkg_root(), error = function(e) "")
+  }
+  root <- as.character(root %||% "")[1]
+  repo <- as.character(info$repo %||% smt_github_repo_default())[1]
+  if (!nzchar(repo)) repo <- smt_github_repo_default()
+
+  # --- Path A: git pull --ff-only in the local clone ---
+  if (nzchar(root) && smt_is_git_worktree(root)) {
+    branch <- as.character(info$branch %||% "main")[1]
+    if (!nzchar(branch) || identical(branch, "HEAD")) branch <- "main"
+    remote_ref <- as.character(info$remote_ref %||% paste0("origin/", branch))[1]
+    # Ensure we have the remote tip
+    smt_git_run(
+      c("fetch", "--quiet", "--no-tags", "origin"),
+      root,
+      timeout_sec = 30
+    )
+    pull <- smt_git_run(
+      c("pull", "--ff-only", "--quiet", "origin", branch),
+      root,
+      timeout_sec = 60
+    )
+    if (isTRUE(pull$ok)) {
+      return(list(
+        ok = TRUE,
+        message = paste0(
+          "Pulled latest from ", remote_ref, ". ",
+          "The app will quit — restart with pkgload::load_all(); run_app() ",
+          "(or library(StructuralModelTester); run_app() after reinstall)."
+        ),
+        method = "git_pull"
+      ))
+    }
+    # Fall through to install_github (dirty tree, diverged history, …)
+  }
+
+  # --- Path B: remotes or devtools install_github ---
+  backend <- smt_github_install_backend()
+  if (is.na(backend)) {
+    return(fail(
+      paste0(
+        "Neither 'remotes' nor 'devtools' is installed. ",
+        "Install one with install.packages(\"remotes\") ",
+        "(or install.packages(\"devtools\")), then try again, ",
+        "or run remotes::install_github(\"", repo, "\") in R."
+      ),
+      method = "install_github"
+    ))
+  }
+  inst <- tryCatch(
+    {
+      smt_install_github(repo, ref = "main")
+      TRUE
+    },
+    error = function(e) e
+  )
+  if (inherits(inst, "error")) {
+    return(fail(
+      paste0("Update failed: ", conditionMessage(inst)),
+      method = paste0("install_github:", backend)
+    ))
+  }
+  list(
+    ok = TRUE,
+    message = paste0(
+      "Installed ", repo, " from GitHub via ", backend,
+      if (!is.na(info$remote_version) && nzchar(as.character(info$remote_version)[1])) {
+        paste0(" (version ", info$remote_version, ")")
+      } else {
+        ""
+      },
+      ". The app will quit — restart with library(StructuralModelTester); run_app()."
+    ),
+    method = paste0("install_github:", backend)
+  )
+}
+
+#' Confirmation dialog before applying a package update
+#' @keywords internal
+smt_update_confirm_modal <- function(info) {
+  remote <- as.character(info$remote_version %||% "")[1]
+  local <- as.character(info$local_version %||% smt_package_version())[1]
+  behind <- suppressWarnings(as.integer(info$behind %||% 0L))
+  detail <- if (is.finite(behind) && behind > 0L) {
+    sprintf(
+      "Git is %d commit%s behind origin (local %s%s).",
+      behind,
+      if (behind == 1L) "" else "s",
+      local,
+      if (nzchar(remote)) paste0(", remote ", remote) else ""
+    )
+  } else if (nzchar(remote)) {
+    sprintf("GitHub has version %s (you have %s).", remote, local)
+  } else {
+    info$message %||% "A newer revision is available."
+  }
+  shiny::modalDialog(
+    title = NULL,
+    easyClose = TRUE,
+    fade = TRUE,
+    size = "m",
+    footer = shiny::tagList(
+      shiny::modalButton("Cancel"),
+      shiny::actionButton(
+        "smt_update_confirm",
+        "Update and quit",
+        class = "smt-btn smt-btn-primary"
+      )
+    ),
+    shiny::div(
+      class = "smt-update-modal",
+      shiny::h3("Update Structural Model Tester?"),
+      shiny::p(detail),
+      shiny::p(
+        "This installs the latest version from GitHub (or pulls your local clone), ",
+        "then stops the app so you can restart it. ",
+        shiny::strong("Any unsaved project will be lost.")
+      )
+    )
+  )
+}

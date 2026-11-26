@@ -41,3 +41,39 @@ test_that("smt_update_check returns a structured list from the local clone", {
   # git-behind / version fields should be populated when online.
   expect_true(nzchar(info$message))
 })
+
+test_that("smt_apply_update refuses when no update is available", {
+  res <- StructuralModelTester:::smt_apply_update(
+    list(update_available = FALSE, message = "Up to date.")
+  )
+  expect_false(isTRUE(res$ok))
+  expect_match(res$message, "No update", ignore.case = TRUE)
+})
+
+test_that("smt_update_confirm_modal mentions unsaved project", {
+  info <- list(
+    update_available = TRUE,
+    local_version = "0.2.0",
+    remote_version = "0.2.12",
+    behind = 3L,
+    message = "behind",
+    repo = "BapJacquet/StructuralModelTester"
+  )
+  m <- StructuralModelTester:::smt_update_confirm_modal(info)
+  expect_s3_class(m, "shiny.tag")
+  html <- as.character(m)
+  expect_match(html, "unsaved project", ignore.case = TRUE)
+  expect_match(html, "smt_update_confirm", fixed = TRUE)
+})
+
+test_that("smt_github_install_backend prefers remotes then devtools", {
+  b <- StructuralModelTester:::smt_github_install_backend()
+  # At least one of remotes/devtools should be available in this test env
+  # (devtools is a Suggests; remotes preferred when both present).
+  expect_true(b %in% c("remotes", "devtools") || is.na(b))
+  if (requireNamespace("remotes", quietly = TRUE)) {
+    expect_identical(b, "remotes")
+  } else if (requireNamespace("devtools", quietly = TRUE)) {
+    expect_identical(b, "devtools")
+  }
+})

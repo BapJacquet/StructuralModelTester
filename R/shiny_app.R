@@ -16,6 +16,32 @@ smt_package_version <- function() {
   v
 }
 
+#' Confirmation dialog before stopping the Shiny app
+#' @keywords internal
+smt_quit_confirm_modal <- function() {
+  shiny::modalDialog(
+    title = NULL,
+    easyClose = TRUE,
+    fade = TRUE,
+    size = "s",
+    footer = shiny::tagList(
+      shiny::modalButton("Cancel"),
+      shiny::actionButton(
+        "quit_app_confirm",
+        "Quit app",
+        class = "smt-btn smt-btn-danger-solid"
+      )
+    ),
+    shiny::div(
+      class = "smt-quit-modal",
+      shiny::h3("Quit Structural Model Tester?"),
+      shiny::p(
+        "Any unsaved project will be lost. This stops the app and returns you to R."
+      )
+    )
+  )
+}
+
 #' Cache-bust query for www assets (mtime); avoids stale canvas JS in the browser
 #' @keywords internal
 smt_www_asset_query <- function(filename) {
@@ -92,7 +118,12 @@ smt_ui <- function() {
             class = "smt-btn smt-btn-ghost",
             title = "Open built-in starting examples"
           ),
-          shiny::actionButton("run_analysis", "Run", class = "smt-btn smt-btn-primary")
+          shiny::actionButton("run_analysis", "Run", class = "smt-btn smt-btn-primary"),
+          shiny::actionButton(
+            "quit_app", "Quit",
+            class = "smt-btn smt-btn-danger-solid",
+            title = "Stop the app and return to R"
+          )
         )
       ),
       shiny::div(
@@ -882,7 +913,9 @@ smt_server <- function(input, output, session) {
         shiny::tagList(
           shiny::strong("Update available"),
           shiny::br(),
-          shiny::span(info$message %||% "")
+          shiny::span(info$message %||% ""),
+          shiny::br(),
+          shiny::span("Use the Update button next to the version badge.")
         ),
         duration = NULL,
         type = "warning",
@@ -908,10 +941,11 @@ smt_server <- function(input, output, session) {
     info <- update_info()
     v <- smt_package_version()
     if (isTRUE(info$update_available)) {
-      shiny::span(
-        class = "smt-version smt-version-update",
-        title = info$message %||% "A newer revision is available",
-        paste0("v", v, " · update")
+      shiny::actionButton(
+        "smt_update_btn",
+        paste0("v", v, " · Update"),
+        class = "smt-btn smt-version-update-btn",
+        title = info$message %||% "A newer revision is available — click to update"
       )
     } else {
       shiny::span(
@@ -922,8 +956,58 @@ smt_server <- function(input, output, session) {
     }
   })
 
+  shiny::observeEvent(input$smt_update_btn, {
+    info <- update_info()
+    if (!isTRUE(info$update_available)) return()
+    shiny::showModal(smt_update_confirm_modal(info))
+  }, ignoreInit = TRUE)
+
+  shiny::observeEvent(input$smt_update_confirm, {
+    info <- update_info()
+    shiny::removeModal()
+    if (!isTRUE(info$update_available)) return()
+    shiny::showNotification(
+      "Updating Structural Model Tester…",
+      duration = NULL,
+      type = "message",
+      id = "smt_updating"
+    )
+    res <- tryCatch(
+      smt_apply_update(info),
+      error = function(e) {
+        list(ok = FALSE, message = conditionMessage(e), method = NA_character_)
+      }
+    )
+    shiny::removeNotification("smt_updating")
+    shiny::removeNotification("smt_update_available")
+    if (!isTRUE(res$ok)) {
+      shiny::showNotification(
+        shiny::tagList(
+          shiny::strong("Update failed"),
+          shiny::br(),
+          shiny::span(res$message %||% "Unknown error.")
+        ),
+        duration = NULL,
+        type = "error",
+        id = "smt_update_failed"
+      )
+      return()
+    }
+    message("Structural Model Tester: ", res$message %||% "Update complete.")
+    shiny::stopApp()
+  }, ignoreInit = TRUE)
+
   shiny::observeEvent(input$show_examples, {
     shiny::showModal(smt_examples_modal())
+  }, ignoreInit = TRUE)
+
+  shiny::observeEvent(input$quit_app, {
+    shiny::showModal(smt_quit_confirm_modal())
+  }, ignoreInit = TRUE)
+
+  shiny::observeEvent(input$quit_app_confirm, {
+    shiny::removeModal()
+    shiny::stopApp()
   }, ignoreInit = TRUE)
 
   load_builtin_example <- function(id) {

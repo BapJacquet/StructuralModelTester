@@ -475,8 +475,17 @@ edge_relationship_plot <- function(state, data, edge_id,
   if (is.null(prior_sd) || !is.finite(prior_sd) || prior_sd <= 0) prior_sd <- pr$sd
   if (is.null(prior_mean2) || !is.finite(prior_mean2)) prior_mean2 <- pr$mean2
   if (is.null(prior_mean3) || !is.finite(prior_mean3)) prior_mean3 <- pr$mean3
+  # DV sim_intercept anchors the Expected band (centered-x form passes through
+  # (x̄, a)). Leave non-finite as NULL so edge_prior_line_data falls back to ȳ.
   prior_intercept <- node_sim_params(state, to_id)$intercept
-  if (!is.finite(prior_intercept)) prior_intercept <- 0
+  if (!is.finite(prior_intercept)) prior_intercept <- NULL
+  if (exists("smt_debug", mode = "function")) {
+    smt_debug(
+      "edge_prior intercept | to=", to_id,
+      " a=", if (is.null(prior_intercept)) "NULL(mean_y)" else prior_intercept,
+      " simulated=", isTRUE(simulated)
+    )
+  }
 
   to_level <- if ("to_level" %in% names(state$edges)) state$edges$to_level[idx] else NA_character_
 
