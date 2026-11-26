@@ -697,6 +697,121 @@ body.smt-resizing * {
   word-break: break-word;
 }
 
+.smt-hypotheses {
+  margin: 0 0 10px;
+}
+
+.smt-hypotheses .smt-report-section-head {
+  margin-top: 4px;
+}
+
+.smt-hypotheses-body {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--smt-text);
+}
+
+.smt-hypotheses-sentence {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0 0 8px;
+}
+
+.smt-hypotheses-sentence:last-child {
+  margin-bottom: 0;
+}
+
+.smt-hypotheses-text {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.smt-hypotheses-power-overall {
+  margin: 0 0 8px;
+  padding: 6px 8px;
+  border: 1px solid var(--smt-border);
+  border-radius: 4px;
+  background: #f7f7f7;
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+.smt-hypotheses-power-overall-metrics {
+  font-weight: 500;
+}
+
+.smt-hyp-rates {
+  flex: 0 0 auto;
+  margin-top: 1px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  border: 1px solid var(--smt-border);
+  background: #f3f4f6;
+  color: var(--smt-muted, #6b7280);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  line-height: 1.35;
+  white-space: nowrap;
+}
+
+.smt-hyp-badge {
+  flex: 0 0 auto;
+  display: inline-block;
+  margin-top: 1px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  line-height: 1.35;
+  white-space: nowrap;
+}
+
+.smt-hyp-badge-confirmed {
+  color: #1f7a4d;
+  background: #eef8f2;
+  border-color: #b7dfc6;
+}
+
+.smt-hyp-badge-infirmed {
+  color: #9b1c1c;
+  background: #fdf2f2;
+  border-color: #e2b6b6;
+}
+
+.smt-hyp-badge-undecided {
+  color: #92400e;
+  background: #fffbeb;
+  border-color: #fcd34d;
+}
+
+.smt-power-at-n-summary {
+  margin: 0 0 12px;
+  padding: 8px 10px;
+  border: 1px solid var(--smt-border);
+  border-radius: 4px;
+  background: #fafafa;
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+
+.smt-power-at-n-summary-head {
+  margin: 0 0 4px;
+}
+
+.smt-power-at-n-metrics {
+  color: var(--smt-text);
+  font-weight: 500;
+}
+
+.smt-power-at-n-modal .smt-power-modal-lead {
+  margin-bottom: 0;
+}
+
 .smt-status {
   display: flex;
   align-items: flex-start;
@@ -1513,6 +1628,7 @@ body.smt-resizing-v * {
   stroke: var(--smt-canvas-halo, var(--smt-surface));
   stroke-width: 5px;
   stroke-linejoin: round;
+  paint-order: stroke fill;
   font-size: 11px;
   font-family: var(--smt-font);
   font-weight: 600;

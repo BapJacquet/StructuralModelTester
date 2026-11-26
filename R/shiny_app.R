@@ -612,6 +612,7 @@ smt_ui <- function() {
             shiny::uiOutput("sim_results_banner"),
             shiny::uiOutput("status_msg"),
             shiny::uiOutput("mcmc_health_banner"),
+            shiny::uiOutput("hypotheses_section"),
             shiny::uiOutput("inspector_panel"),
             # Latent CFA / PCA are peer Results blocks (not nested in DV inspector)
             shiny::uiOutput("latent_cfa_section"),
@@ -687,6 +688,9 @@ smt_server <- function(input, output, session) {
   results_are_simulated <- shiny::reactiveVal(FALSE)
   # Monte Carlo confirmatory power curve (does not replace last_result).
   power_result_rv <- shiny::reactiveVal(NULL)
+  # Quick single-N power/FDR check offered after Run (data N).
+  power_at_n_rv <- shiny::reactiveVal(NULL)
+  power_at_n_pending <- shiny::reactiveVal(NULL)
   power_settings_rv <- shiny::reactiveVal(list(
     reps = 100L,
     steps = 3L,
@@ -971,6 +975,8 @@ smt_server <- function(input, output, session) {
     last_result(NULL)
     results_are_simulated(FALSE)
     power_result_rv(NULL)
+    power_at_n_rv(NULL)
+    power_at_n_pending(NULL)
     sim_data_rv(NULL)
     shiny::updateRadioButtons(session, "center_view", selected = "model")
     status(sprintf(
@@ -990,6 +996,8 @@ smt_server <- function(input, output, session) {
     last_result(NULL)
     results_are_simulated(FALSE)
     power_result_rv(NULL)
+    power_at_n_rv(NULL)
+    power_at_n_pending(NULL)
     sim_data_rv(NULL)
     prepare_rv(empty_prepare_state())
     status("Blank session — open data or build a model, then Run / Simulate.")
@@ -2225,6 +2233,30 @@ smt_server <- function(input, output, session) {
     invisible(TRUE)
   }
 
+  offer_power_at_n_modal_if_applicable <- function(st, dat) {
+    if (identical(input$inference_mode, "bayes")) return(invisible(FALSE))
+    if (is.null(dat) || !nrow(dat) || nrow(dat) < 10L) return(invisible(FALSE))
+    conf_ids <- confirmatory_power_edge_ids(st)
+    if (!length(conf_ids)) return(invisible(FALSE))
+    if (length(confirmatory_zero_prior_edge_ids(st, conf_ids))) {
+      return(invisible(FALSE))
+    }
+    n <- as.integer(nrow(dat))
+    reps <- 80L
+    power_at_n_pending(list(
+      n = n,
+      n_conf = length(conf_ids),
+      reps = reps,
+      mode = if (identical(input$inference_mode, "pvalue")) "pvalue" else "search"
+    ))
+    shiny::showModal(smt_power_at_n_offer_modal(
+      n = n,
+      n_conf = length(conf_ids),
+      reps = reps
+    ))
+    invisible(TRUE)
+  }
+
   shiny::observeEvent(input$run_analysis, {
     st <- ensure_edge_to_port(state())
     # Flush expected-effect prior from the link panel before fitting / persisting
@@ -2243,14 +2275,112 @@ smt_server <- function(input, output, session) {
       status("Load data before running the analysis.")
       return()
     }
+    power_at_n_rv(NULL)
+    power_at_n_pending(NULL)
+    ok <- FALSE
     tryCatch({
       run_fit_pipeline(st, dat, simulated = FALSE)
+      ok <- TRUE
     }, error = function(e) {
       status(paste("Error:", e$message))
       last_result(NULL)
       results_are_simulated(FALSE)
     })
+    if (isTRUE(ok)) {
+      offer_power_at_n_modal_if_applicable(shiny::isolate(state()), dat)
+    }
   })
+
+  shiny::observeEvent(input$power_at_n_skip, {
+    shiny::removeModal()
+    power_at_n_pending(NULL)
+  }, ignoreInit = TRUE)
+
+  shiny::observeEvent(input$power_at_n_run, {
+    pending <- power_at_n_pending()
+    shiny::removeModal()
+    if (is.null(pending)) return()
+    power_at_n_pending(NULL)
+    st <- ensure_edge_to_port(state())
+    st <- merge_edge_priors_from_inputs(st)$state
+    st <- flush_sim_params_from_inputs(st)
+    st <- sync_sim_kinds_from_data(st, analysis_rv())
+    st <- enable_repeated_measures_for_intra_sim(st)
+    state(st)
+    n <- as.integer(pending$n %||% NA_integer_)
+    reps <- as.integer(pending$reps %||% 80L)
+    mode <- as.character(pending$mode %||% "pvalue")
+    if (!mode %in% c("pvalue", "search")) mode <- "pvalue"
+    if (!is.finite(n) || n < 10L) {
+      status("Power-at-N error: sample size must be at least 10.")
+      return()
+    }
+    if (identical(input$inference_mode, "bayes")) {
+      status("Quick power check stays on the frequentist engines.")
+      return()
+    }
+    criterion <- input$ic_criterion %||% "bic"
+    if (!criterion %in% c("aic", "bic")) criterion <- "bic"
+    alpha <- input$alpha %||% 0.05
+    if (!is.finite(alpha)) alpha <- 0.05
+    conf_adjust <- input$conf_p_adjust %||% "holm"
+    if (!conf_adjust %in% c("none", "bonferroni", "holm", "BH")) conf_adjust <- "holm"
+    min_weight <- as.numeric(input$min_weight %||% 0)
+    if (!is.finite(min_weight) || min_weight < 0) min_weight <- 0
+    if (min_weight > 1) min_weight <- 1
+    if (!identical(mode, "search") || !isTRUE(input$mark_low_weight)) {
+      min_weight <- 0
+    }
+    score_meth <- normalize_latent_score_method(
+      input$latent_score_method %||% "own",
+      st
+    )
+    seed <- input$sim_seed
+    if (is.null(seed) || !is.finite(seed)) seed <- -1
+    tryCatch({
+      shiny::withProgress(
+        message = sprintf("Quick power check at N = %s…", format(n, big.mark = ",")),
+        value = 0,
+        {
+          status(sprintf(
+            "Quick power check at N = %s (%d reps)…",
+            format(n, big.mark = ","), as.integer(reps)
+          ))
+          pw <- run_confirmatory_power_at_n(
+            st,
+            n = n,
+            n_reps = reps,
+            seed = as.integer(seed),
+            mode = mode,
+            alpha = as.numeric(alpha),
+            criterion = criterion,
+            conf_adjust = conf_adjust,
+            min_weight = min_weight,
+            latent_score_method = score_meth,
+            progress = function(done, tot) {
+              shiny::setProgress(
+                value = done / max(tot, 1L),
+                detail = sprintf("%d / %d", done, tot)
+              )
+            }
+          )
+          power_at_n_rv(pw)
+          metrics <- format_power_metrics_at_n(pw$power, pw$fdr, n)
+          status(sprintf(
+            "Quick power check complete (N = %s%s).",
+            format(n, big.mark = ","),
+            if (nzchar(metrics)) paste0(" · ", metrics) else ""
+          ))
+        }
+      )
+    }, error = function(e) {
+      if (smt_is_power_cancelled(e)) {
+        status("Quick power check cancelled.")
+      } else {
+        status(paste("Quick power check error:", e$message))
+      }
+    })
+  }, ignoreInit = TRUE)
 
   shiny::observeEvent(input$run_simulation, {
     seed <- input$sim_seed
@@ -2557,6 +2687,8 @@ smt_server <- function(input, output, session) {
       last_result(NULL)
       results_are_simulated(FALSE)
       power_result_rv(NULL)
+      power_at_n_rv(NULL)
+      power_at_n_pending(NULL)
       status("Fit cleared.")
       return(list(ok = TRUE, message = "fit cleared"))
     }
@@ -2573,6 +2705,8 @@ smt_server <- function(input, output, session) {
       last_result(NULL)
       results_are_simulated(FALSE)
       power_result_rv(NULL)
+      power_at_n_rv(NULL)
+      power_at_n_pending(NULL)
       status(sprintf("Loaded project via smt_cmd (%d nodes).", nrow(st$nodes)))
       return(list(ok = TRUE, message = "project loaded", n_nodes = nrow(st$nodes)))
     }
@@ -2592,6 +2726,8 @@ smt_server <- function(input, output, session) {
       last_result(NULL)
       results_are_simulated(FALSE)
       power_result_rv(NULL)
+      power_at_n_rv(NULL)
+      power_at_n_pending(NULL)
       status(sprintf("Model replaced via smt_cmd (%d nodes).", nrow(st$nodes)))
       return(list(ok = TRUE, message = "model set", n_nodes = nrow(st$nodes)))
     }
@@ -3036,6 +3172,32 @@ smt_server <- function(input, output, session) {
     } else {
       "Results"
     }
+  })
+
+  output$hypotheses_section <- shiny::renderUI({
+    invisible(results_content_sig())
+    # Global Results only — hide when a node inspector is open
+    if (!is.null(selected_node_id())) return(NULL)
+    pw_at_n <- power_at_n_rv()
+    res <- last_result()
+    st <- shiny::isolate(state())
+    mods <- report_modules()
+    n_conf <- nrow(confirmatory_hypotheses_df(st, result = res))
+    if (!n_conf) return(NULL)
+    pinned <- report_has_module(mods, "hypotheses")
+    pin <- smt_report_pin_button(
+      "report_pin_hypotheses_btn",
+      pinned = pinned,
+      enabled = TRUE,
+      title_add = "Add hypotheses to Report",
+      title_remove = "Remove hypotheses from Report"
+    )
+    confirmatory_hypotheses_ui(
+      st,
+      pin = pin,
+      result = res,
+      power_at_n = pw_at_n
+    )
   })
 
   shiny::observeEvent(input$dv_repeated_measures, {
@@ -4463,6 +4625,10 @@ smt_server <- function(input, output, session) {
     report_toggle_module("equations")
   }, ignoreInit = TRUE)
 
+  shiny::observeEvent(input$report_pin_hypotheses_btn, {
+    report_toggle_module("hypotheses")
+  }, ignoreInit = TRUE)
+
   shiny::observeEvent(input$report_pin_residual_btn, {
     dv <- selected_dv_id()
     if (is.null(dv)) return()
@@ -4621,8 +4787,8 @@ smt_server <- function(input, output, session) {
     if (!length(mods)) {
       return(shiny::div(
         class = "smt-report-empty",
-        "No modules yet. Use the + buttons next to Path coefficients, CFA / PCA, ",
-        "Model fit, Residual diagnostics, the edge plot, or Power analysis."
+        "No modules yet. Use the + buttons next to Hypotheses, Path coefficients, ",
+        "CFA / PCA, Model fit, Residual diagnostics, the edge plot, or Power analysis."
       ))
     }
     st <- state()
@@ -4666,6 +4832,21 @@ smt_server <- function(input, output, session) {
             shiny::withMathJax(format_averaged_equations_html(res, st))
           } else {
             shiny::withMathJax(format_best_equations_html(res, st))
+          }
+        },
+        hypotheses = {
+          df <- confirmatory_hypotheses_df(st, result = res)
+          if (!nrow(df)) {
+            shiny::helpText("No confirmatory structural links yet.")
+          } else {
+            shiny::div(
+              class = "smt-hypotheses-body",
+              lapply(seq_len(nrow(df)), function(i) {
+                confirmatory_hypothesis_row_ui(
+                  df$sentence[[i]], df$verdict[[i]]
+                )
+              })
+            )
           }
         },
         residual = {

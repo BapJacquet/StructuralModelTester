@@ -1971,16 +1971,23 @@ clear_fit_results <- function(state) {
       tp <- state$edges$to_port[i]
       lv <- state$edges$level[i]
       lab <- paste0("\u2192\u00D7", if (!is.na(tp) && nzchar(tp)) tp else "")
-      if (!is.na(lv) && nzchar(lv)) lab <- paste0(lab, "\u00B7", lv)
+      if (!is.na(lv) && nzchar(lv)) {
+        lab <- paste0(lab, "\u00B7", lv)
+      } else {
+        lab <- paste0(lab, edge_from_level_tag(state, i))
+      }
       return(lab)
     }
     lab <- type_short_label(state$edges$type[i])
     lv <- state$edges$level[i]
     if (identical(node_cat_mode(state, state$edges$from[i]), "omnibus") &&
           (is.na(lv) || !nzchar(lv))) {
-      lab <- paste0(lab, "·omnibus")
+      lab <- paste0(lab, "\u00B7omnibus")
     } else if (!is.na(lv) && nzchar(lv)) {
-      lab <- paste0(lab, "·", lv)
+      lab <- paste0(lab, "\u00B7", lv)
+    } else {
+      # Unleveled binary: show coded-1 level on the link (e.g. C·Front)
+      lab <- paste0(lab, edge_from_level_tag(state, i))
     }
     tl <- if ("to_level" %in% names(state$edges)) state$edges$to_level[i] else NA_character_
     if (!is.na(tl) && nzchar(tl)) lab <- paste0(lab, "\u2192", tl)
@@ -2027,6 +2034,9 @@ apply_estimates_to_edges <- function(state, estimates, included_edge_ids = NULL)
     to <- state$edges$to[i]
     etype <- state$edges$type[i]
 
+    edge_level <- if ("level" %in% names(state$edges)) state$edges$level[i] else NA_character_
+    edge_to_level <- if ("to_level" %in% names(state$edges)) state$edges$to_level[i] else NA_character_
+
     # Definitional wires into × — no regression coefficient
     if (identical(etype, "definitional") || is_interaction_node(state, to)) {
       tp <- if ("to_port" %in% names(state$edges)) state$edges$to_port[i] else NA_character_
@@ -2035,14 +2045,18 @@ apply_estimates_to_edges <- function(state, estimates, included_edge_ids = NULL)
       state$edges$pvalue[i] <- NA_real_
       state$edges$estimate_std[i] <- NA_real_
       state$edges$status[i] <- "included"
-      state$edges$label[i] <- paste0("\u2192\u00D7", if (!is.na(tp) && nzchar(tp)) tp else "")
+      lab_ix <- paste0("\u2192\u00D7", if (!is.na(tp) && nzchar(tp)) tp else "")
+      if (!is.na(edge_level) && nzchar(as.character(edge_level))) {
+        lab_ix <- paste0(lab_ix, "\u00B7", edge_level)
+      } else {
+        lab_ix <- paste0(lab_ix, edge_from_level_tag(state, i))
+      }
+      state$edges$label[i] <- lab_ix
       next
     }
 
     from_nm <- lavaan_var_name(state, from)
     to_nm <- lavaan_var_name(state, to)
-    edge_level <- if ("level" %in% names(state$edges)) state$edges$level[i] else NA_character_
-    edge_to_level <- if ("to_level" %in% names(state$edges)) state$edges$to_level[i] else NA_character_
     # Categorical split DVs use Y[level] in estimate tables; binary/continuous use
     # plain (or transformed) Y even if the edge still carries a to_level.
     to_lhs_plain <- dv_transform_lhs(to_nm, node_dv_transform(state, to))
@@ -2153,9 +2167,12 @@ apply_estimates_to_edges <- function(state, estimates, included_edge_ids = NULL)
       }
       prefix <- type_short_label(etype)
       if (is_omni_edge) {
-        prefix <- paste0(prefix, "·omnibus")
+        prefix <- paste0(prefix, "\u00B7omnibus")
       } else if (!is.na(edge_level) && nzchar(edge_level)) {
-        prefix <- paste0(prefix, "·", edge_level)
+        prefix <- paste0(prefix, "\u00B7", edge_level)
+      } else {
+        # Binary (and other unleveled contrasts): show coded level on the link
+        prefix <- paste0(prefix, edge_from_level_tag(state, i))
       }
       if (!is.na(edge_to_level) && nzchar(edge_to_level)) {
         prefix <- paste0(prefix, "\u2192", edge_to_level)

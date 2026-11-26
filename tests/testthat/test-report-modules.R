@@ -2,7 +2,7 @@ test_that("report_module_types lists the v1 pin sources", {
   types <- StructuralModelTester:::report_module_types()
   expect_true(all(c(
     "coef_table", "equations", "cfa_measurement", "pca_screen",
-    "residual", "edge_plot", "power"
+    "residual", "edge_plot", "power", "hypotheses"
   ) %in% names(types)))
 })
 

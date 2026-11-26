@@ -40,6 +40,12 @@ report_module_types <- function() {
       id = "power",
       label = "Power analysis",
       needs = "power"
+    ),
+    hypotheses = list(
+      id = "hypotheses",
+      label = "Hypotheses",
+      # Model-only: confirmatory links + Expected b (no fit required).
+      needs = character()
     )
   )
 }

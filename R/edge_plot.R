@@ -1940,6 +1940,60 @@ binary_one_level_label <- function(state, node_id, x = NULL) {
   NA_character_
 }
 
+#' Predictor contrast / base for canvas labels and hypothesis prose
+#'
+#' Prefers an explicit edge `level` (split categorical / leveled binary). For
+#' unleveled binary predictors, falls back to treatment coding (coded-1 vs base).
+#' @return list(`level`, `base`) — either may be "".
+#' @keywords internal
+edge_from_level_info <- function(state, i) {
+  empty <- list(level = "", base = "")
+  if (is.null(state) || is.null(state$edges) || !nrow(state$edges)) return(empty)
+  i <- as.integer(i)[[1]]
+  if (!is.finite(i) || i < 1L || i > nrow(state$edges)) return(empty)
+  from <- as.character(state$edges$from[[i]])
+  lv <- if ("level" %in% names(state$edges)) {
+    edge_level_label(state$edges$level[[i]])
+  } else {
+    ""
+  }
+  if (identical(lv, "omnibus")) {
+    return(list(level = "omnibus", base = ""))
+  }
+  kind <- tryCatch(
+    node_sim_var_kind(state, from, data = NULL),
+    error = function(e) ""
+  )
+  labs <- tryCatch(
+    binary_plot_level_labels(state, from, NULL),
+    error = function(e) character()
+  )
+  base <- if (length(labs) >= 1L && nzchar(as.character(labs[[1]]))) {
+    as.character(labs[[1]])
+  } else {
+    ""
+  }
+  if (!nzchar(lv) && identical(kind, "binary") && length(labs) >= 2L) {
+    lv <- as.character(labs[[2]])
+  }
+  if (!nzchar(lv) || identical(lv, "NA")) lv <- ""
+  if (!nzchar(base) || identical(base, "NA") || identical(base, lv)) {
+    base <- ""
+  }
+  list(level = lv, base = base)
+}
+
+#' Short link-label tag for predictor level (e.g. `·Front`)
+#' @keywords internal
+edge_from_level_tag <- function(state, i) {
+  info <- edge_from_level_info(state, i)
+  if (!nzchar(info$level) || identical(info$level, "omnibus")) {
+    if (identical(info$level, "omnibus")) return("\u00B7omnibus")
+    return("")
+  }
+  paste0("\u00B7", info$level)
+}
+
 #' Level labels for a binary node matching path-model / [binary01_for_node] coding
 #' @keywords internal
 binary_plot_level_labels <- function(state, node_id, x = NULL) {

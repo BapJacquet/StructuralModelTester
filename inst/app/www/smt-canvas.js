@@ -14,6 +14,8 @@
 
   var draggingNode = null;
   var dragOffset = { x: 0, y: 0 };
+  /** Other selected nodes moved with the primary: { id, dx, dy } relative offsets. */
+  var dragPeers = [];
   var linking = null; // { fromId, level, start, cursor }
   var CANVAS_MARGIN = 48;
 
@@ -223,7 +225,10 @@
     svgLayer.style.width = w + "px";
     svgLayer.style.height = h + "px";
 
-    var html = "";
+    // Paths first, labels second — otherwise later edge strokes paint over
+    // earlier coefficient halos when split-level links share a midpoint.
+    var pathHtml = "";
+    var labelInfos = [];
     edges.forEach(function (e) {
       var a = portCenter(e.from, "out", e.level || null);
       var b = portCenter(e.to, "in", e.toLevel || null, e.toPort || null);
@@ -250,28 +255,57 @@
       if (selectedEdge) width += 1.5;
       var d = bezier(a.x, a.y, b.x, b.y);
       // Wide invisible stroke for easier clicking
-      html += '<path class="smt-edge-hit" data-edge-id="' + e.id + '"' +
+      pathHtml += '<path class="smt-edge-hit" data-edge-id="' + e.id + '"' +
         ' d="' + d + '" stroke="transparent" stroke-width="14" fill="none"/>';
-      html += '<path class="smt-edge-path' + (selectedEdge ? " selected" : "") +
+      pathHtml += '<path class="smt-edge-path' + (selectedEdge ? " selected" : "") +
         '" data-edge-id="' + e.id + '"' +
         ' d="' + d + '"' +
         ' stroke="' + color + '" stroke-width="' + width + '"' + dash +
         ' fill="none" marker-end="url(#smt-arrow)"/>';
       if (e.label) {
-        var mx = (a.x + b.x) / 2;
-        var my = (a.y + b.y) / 2 - 8;
-        var lab = escapeXml(String(e.label));
-        // Dual text: fat halo behind (fill/stroke = canvas bg via --smt-canvas-halo).
-        // data-edge-id so clicks on the coefficient text select the link.
-        html += '<text class="smt-edge-label-halo" data-edge-id="' + e.id +
-          '" x="' + mx + '" y="' + my +
-          '" text-anchor="middle">' + lab + "</text>";
-        html += '<text class="smt-edge-label" data-edge-id="' + e.id +
-          '" x="' + mx + '" y="' + my +
-          '" text-anchor="middle">' + lab + "</text>";
+        labelInfos.push({
+          id: e.id,
+          mx: (a.x + b.x) / 2,
+          my: (a.y + b.y) / 2 - 8,
+          lab: escapeXml(String(e.label)),
+          // Bundle parallel split-level (or multi-port) links for stagger
+          key: String(e.from) + "\0" + String(e.to) + "\0" +
+            String(e.toPort || "") + "\0" + String(e.toLevel || "")
+        });
       }
     });
 
+    // Space stacked labels so each halo stays visible (11px font ≈ 16px pitch)
+    var groups = {};
+    labelInfos.forEach(function (info, i) {
+      if (!groups[info.key]) groups[info.key] = [];
+      groups[info.key].push(i);
+    });
+    Object.keys(groups).forEach(function (key) {
+      var idxs = groups[key];
+      if (idxs.length < 2) return;
+      var baseY = 0;
+      idxs.forEach(function (ii) { baseY += labelInfos[ii].my; });
+      baseY /= idxs.length;
+      var mid = (idxs.length - 1) / 2;
+      idxs.forEach(function (ii, j) {
+        labelInfos[ii].my = baseY + (j - mid) * 16;
+      });
+    });
+
+    var labelHtml = "";
+    labelInfos.forEach(function (info) {
+      // Dual text: fat halo behind (fill/stroke = canvas bg via --smt-canvas-halo).
+      // data-edge-id so clicks on the coefficient text select the link.
+      labelHtml += '<text class="smt-edge-label-halo" data-edge-id="' + info.id +
+        '" x="' + info.mx + '" y="' + info.my +
+        '" text-anchor="middle">' + info.lab + "</text>";
+      labelHtml += '<text class="smt-edge-label" data-edge-id="' + info.id +
+        '" x="' + info.mx + '" y="' + info.my +
+        '" text-anchor="middle">' + info.lab + "</text>";
+    });
+
+    var html = pathHtml + labelHtml;
     if (linking && linking.cursor) {
       html += '<path class="smt-temp-edge" d="' +
         bezier(linking.start.x, linking.start.y, linking.cursor.x, linking.cursor.y) +
@@ -651,19 +685,45 @@
           x: localPoint(ev).x - n.x,
           y: localPoint(ev).y - n.y
         };
+        var selectionChanged = false;
         if (!ev.shiftKey && selected.nodes.indexOf(id) < 0) {
           clearSelection({ silent: true });
           selected.nodes = [id];
           nodeEl.classList.add("selected");
-          emitSelection();
+          selectionChanged = true;
         } else if (ev.shiftKey) {
           if (selected.nodes.indexOf(id) < 0) {
             selected.nodes.push(id);
             nodeEl.classList.add("selected");
-            emitSelection();
+            selectionChanged = true;
           }
         }
+        // Snapshot move group before any Shiny emit (avoids re-entrancy wiping peers)
+        var moveIds = selected.nodes.slice();
+        if (moveIds.indexOf(id) < 0) moveIds.push(id);
+        // Also pick up DOM .selected in case selected.nodes desynced
+        Object.keys(nodes).forEach(function (sid) {
+          var sn0 = nodes[sid];
+          if (!sn0 || !sn0.el || !sn0.el.classList.contains("selected")) return;
+          if (moveIds.indexOf(sid) < 0) moveIds.push(sid);
+        });
+        dragPeers = [];
+        for (var mi = 0; mi < moveIds.length; mi++) {
+          var sid = moveIds[mi];
+          if (sid === id) continue;
+          var sn = nodes[sid];
+          if (!sn) continue;
+          dragPeers.push({ id: sid, dx: sn.x - n.x, dy: sn.y - n.y });
+          if (sn.el) sn.el.classList.add("dragging");
+        }
         nodeEl.classList.add("dragging");
+        emitDebug("dragStart", {
+          id: id,
+          n_selected: moveIds.length,
+          n_peers: dragPeers.length,
+          shift: !!ev.shiftKey
+        });
+        if (selectionChanged) emitSelection();
         return;
       }
 
@@ -710,6 +770,17 @@
         n.y = p.y - dragOffset.y;
         n.el.style.left = n.x + "px";
         n.el.style.top = n.y + "px";
+        for (var di = 0; di < dragPeers.length; di++) {
+          var peer = dragPeers[di];
+          var sn = nodes[peer.id];
+          if (!sn) continue;
+          sn.x = n.x + peer.dx;
+          sn.y = n.y + peer.dy;
+          if (sn.el) {
+            sn.el.style.left = sn.x + "px";
+            sn.el.style.top = sn.y + "px";
+          }
+        }
         ensureContentBounds();
         redrawEdges();
       }
@@ -764,6 +835,16 @@
         var n = nodes[draggingNode];
         if (n) {
           n.el.classList.remove("dragging");
+          for (var ui = 0; ui < dragPeers.length; ui++) {
+            var up = nodes[dragPeers[ui].id];
+            if (up && up.el) up.el.classList.remove("dragging");
+          }
+          emitDebug("dragEnd", {
+            id: n.id,
+            n_peers: dragPeers.length,
+            x: n.x,
+            y: n.y
+          });
           // Final bounds pass (margin on all sides); may shift peers after top/left growth
           ensureContentBounds();
           redrawEdges();
@@ -777,6 +858,7 @@
           }, { priority: "event" });
         }
         draggingNode = null;
+        dragPeers = [];
       }
     });
 

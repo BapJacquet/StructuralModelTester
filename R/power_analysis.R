@@ -205,17 +205,480 @@ confirmatory_edge_warning_labels <- function(state, edge_ids) {
       node_display_name(state, state$edges$to[[idx]]),
       error = function(e) state$edges$to[[idx]]
     )
-    lv <- if ("level" %in% names(state$edges)) state$edges$level[[idx]] else NA_character_
-    tl <- if ("to_level" %in% names(state$edges)) state$edges$to_level[[idx]] else NA_character_
-    lab <- sprintf("%s \u2192 %s", from_lab, to_lab)
-    if (!is.na(lv) && nzchar(as.character(lv))) {
-      lab <- sprintf("%s[%s] \u2192 %s", from_lab, lv, to_lab)
+    info <- edge_from_level_info(state, idx)
+    tl <- if ("to_level" %in% names(state$edges)) {
+      edge_level_label(state$edges$to_level[[idx]])
+    } else {
+      ""
     }
-    if (!is.na(tl) && nzchar(as.character(tl))) {
+    lab <- if (nzchar(info$level) && !identical(info$level, "omnibus")) {
+      sprintf("%s[%s] \u2192 %s", from_lab, info$level, to_lab)
+    } else if (identical(info$level, "omnibus")) {
+      sprintf("%s[omnibus] \u2192 %s", from_lab, to_lab)
+    } else {
+      sprintf("%s \u2192 %s", from_lab, to_lab)
+    }
+    if (nzchar(tl)) {
       lab <- paste0(lab, "[", tl, "]")
     }
     lab
   }, character(1), USE.NAMES = FALSE)
+}
+
+#' Compact numeric text for hypothesis prose (no padding)
+#' @keywords internal
+format_hypothesis_number <- function(x) {
+  x <- as.numeric(x)
+  if (!is.finite(x)) return("")
+  trimws(format(x, digits = 3, scientific = FALSE, trim = TRUE))
+}
+
+#' Format a signed magnitude with ± prior SD (e.g. `0.4 ± 0.2`)
+#' @keywords internal
+format_expected_magnitude_pm_sd <- function(mean, sd) {
+  mean <- as.numeric(mean)
+  sd <- as.numeric(sd)
+  if (!is.finite(mean)) return("")
+  m_txt <- format_hypothesis_number(abs(mean))
+  if (is.finite(sd) && sd > 0) {
+    paste0(m_txt, " \u00B1 ", format_hypothesis_number(sd))
+  } else {
+    m_txt
+  }
+}
+
+#' Non-empty level string (treats NA / "NA" as absent)
+#' @keywords internal
+edge_level_label <- function(x) {
+  if (is.null(x) || length(x) < 1L) return("")
+  x <- x[[1]]
+  if (is.na(x)) return("")
+  lab <- as.character(x)
+  if (!nzchar(lab) || identical(lab, "NA")) return("")
+  lab
+}
+
+#' Predictor phrase for one confirmatory edge (levels / omnibus / interaction)
+#' @keywords internal
+confirmatory_hypothesis_predictor_phrase <- function(state, edge_id) {
+  idx <- match(edge_id, state$edges$id)
+  if (is.na(idx)) return("this predictor")
+  from_id <- state$edges$from[[idx]]
+  from_lab <- tryCatch(
+    node_display_name(state, from_id),
+    error = function(e) as.character(from_id)
+  )
+  info <- edge_from_level_info(state, idx)
+  if (identical(info$level, "omnibus")) {
+    return(paste0(from_lab, " (omnibus)"))
+  }
+  if (nzchar(info$level) && nzchar(info$base)) {
+    return(sprintf("%s (%s vs %s)", from_lab, info$level, info$base))
+  }
+  if (nzchar(info$level)) {
+    return(sprintf("%s at level %s", from_lab, info$level))
+  }
+  from_lab
+}
+
+#' Outcome phrase for one confirmatory edge (optional response level)
+#' @keywords internal
+confirmatory_hypothesis_outcome_phrase <- function(state, edge_id) {
+  idx <- match(edge_id, state$edges$id)
+  if (is.na(idx)) return("the outcome")
+  to_id <- state$edges$to[[idx]]
+  to_lab <- tryCatch(
+    node_display_name(state, to_id),
+    error = function(e) as.character(to_id)
+  )
+  tl <- if ("to_level" %in% names(state$edges)) {
+    edge_level_label(state$edges$to_level[[idx]])
+  } else {
+    ""
+  }
+  if (nzchar(tl)) {
+    return(sprintf("%s at level %s", to_lab, tl))
+  }
+  to_lab
+}
+
+#' One prose sentence describing the confirmatory expectation for an edge
+#' @keywords internal
+confirmatory_hypothesis_sentence <- function(state, edge_id) {
+  state <- ensure_edge_priors(state)
+  idx <- match(edge_id, state$edges$id)
+  if (is.na(idx)) return("")
+  pr <- edge_prior(state, edge_id)
+  pred <- confirmatory_hypothesis_predictor_phrase(state, edge_id)
+  outc <- confirmatory_hypothesis_outcome_phrase(state, edge_id)
+  mean <- as.numeric(pr$mean)
+  sd <- as.numeric(pr$sd)
+  rk <- if ("rel_kind" %in% names(state$edges)) {
+    as.character(state$edges$rel_kind[[idx]] %||% "linear")
+  } else {
+    "linear"
+  }
+  deg <- rel_kind_degree(rk)
+  mag <- format_expected_magnitude_pm_sd(mean, sd)
+
+  if (!is.finite(mean) || abs(mean) <= 1e-12) {
+    sd_bit <- if (is.finite(sd) && sd > 0) {
+      paste0(" (currently 0 \u00B1 ", format_hypothesis_number(sd), ")")
+    } else {
+      " (currently 0)"
+    }
+    sent <- sprintf(
+      "An effect of %s on %s is confirmatory, but Expected b is still unset%s.",
+      pred, outc, sd_bit
+    )
+  } else {
+    dir <- if (mean > 0) "positive" else "negative"
+    sent <- sprintf(
+      "A %s effect of %s on %s is expected, with magnitude %s.",
+      dir, pred, outc, mag
+    )
+  }
+
+  # Append higher-order expected terms when the link is polynomial
+  extra <- character()
+  if (is.finite(deg) && deg >= 2 && is.finite(pr$mean2) && abs(pr$mean2) > 1e-12) {
+    extra <- c(extra, sprintf(
+      "quadratic term %s",
+      format_expected_magnitude_pm_sd(pr$mean2, pr$sd2)
+    ))
+  }
+  if (is.finite(deg) && deg >= 3 && is.finite(pr$mean3) && abs(pr$mean3) > 1e-12) {
+    extra <- c(extra, sprintf(
+      "cubic term %s",
+      format_expected_magnitude_pm_sd(pr$mean3, pr$sd3)
+    ))
+  }
+  if (length(extra)) {
+    sent <- paste0(sub("\\.$", "", sent), ", with ", paste(extra, collapse = " and "), ".")
+  }
+  sent
+}
+
+#' Verdict for one confirmatory hypothesis after a fit
+#'
+#' @return `"confirmed"`, `"infirmed"`, `"undecided"`, or `NA` if no analysis yet.
+#' @keywords internal
+confirmatory_hypothesis_verdict <- function(state, edge_id, result = NULL) {
+  if (is.null(result) || is.null(result$state) || is.null(result$state$edges)) {
+    return(NA_character_)
+  }
+  edges <- result$state$edges
+  idx <- match(edge_id, edges$id)
+  if (is.na(idx)) return(NA_character_)
+
+  state <- ensure_edge_priors(state)
+  expected <- as.numeric(edge_prior(state, edge_id)$mean)
+  est <- suppressWarnings(as.numeric(edges$estimate[[idx]]))
+  has_dir <- is.finite(expected) && abs(expected) > 1e-12
+
+  rope <- if ("rope_decision" %in% names(edges)) {
+    as.character(edges$rope_decision[[idx]] %||% NA_character_)
+  } else {
+    NA_character_
+  }
+  if (!is.na(rope) && nzchar(rope)) {
+    if (identical(rope, "undecided")) return("undecided")
+    if (identical(rope, "accept")) {
+      # Practically null — infirm a non-zero expected effect
+      if (has_dir) return("infirmed")
+      return("undecided")
+    }
+    if (identical(rope, "reject")) {
+      if (!has_dir || !is.finite(est)) return("undecided")
+      if (sign(est) == sign(expected)) return("confirmed")
+      return("infirmed")
+    }
+  }
+
+  # AIC/BIC search: treat inclusion (+ optional Σw) as detection
+  if (!is.null(result$comparison) || !is.null(result$best_exploratory) ||
+        !is.null(result$always)) {
+    min_w <- suppressWarnings(as.numeric(result$min_weight %||% 0))
+    if (!is.finite(min_w) || min_w < 0) min_w <- 0
+    hit <- confirmatory_detection_hits_search(
+      result, edge_id, min_weight = min_w
+    )
+    detected <- isTRUE(as.integer(hit[[1]]) == 1L)
+    if (!detected) return("undecided")
+    if (!has_dir || !is.finite(est)) return("undecided")
+    if (sign(est) == sign(expected)) return("confirmed")
+    return("infirmed")
+  }
+
+  # Classical p-value framework (uses multiplicity-adjusted p on the edge)
+  alpha <- suppressWarnings(as.numeric(result$state$pvalue_alpha %||% 0.05))
+  if (!is.finite(alpha)) alpha <- 0.05
+  pv <- suppressWarnings(as.numeric(edges$pvalue[[idx]]))
+  if (!is.finite(pv) || !is.finite(est)) return("undecided")
+  if (pv >= alpha) return("undecided")
+  if (!has_dir) return("undecided")
+  if (sign(est) == sign(expected)) return("confirmed")
+  "infirmed"
+}
+
+#' Display label for a hypothesis verdict
+#' @keywords internal
+confirmatory_hypothesis_verdict_label <- function(verdict) {
+  switch(
+    as.character(verdict %||% ""),
+    confirmed = "Confirmed",
+    infirmed = "Infirmed",
+    undecided = "Undecided",
+    ""
+  )
+}
+
+#' Confirmatory structural hypotheses for Results / Report
+#'
+#' @param result Optional fit result; when present, adds post-fit verdicts.
+#' @return data.frame with `id`, `path`, `sentence`, `verdict` (0 rows if none).
+#' @keywords internal
+confirmatory_hypotheses_df <- function(state, result = NULL) {
+  empty <- data.frame(
+    id = character(),
+    path = character(),
+    sentence = character(),
+    verdict = character(),
+    stringsAsFactors = FALSE
+  )
+  if (is.null(state) || is.null(state$edges) || !nrow(state$edges)) {
+    return(empty)
+  }
+  ids <- confirmatory_power_edge_ids(state)
+  if (!length(ids)) return(empty)
+  paths <- confirmatory_edge_warning_labels(state, ids)
+  sentences <- vapply(
+    ids,
+    function(eid) confirmatory_hypothesis_sentence(state, eid),
+    character(1),
+    USE.NAMES = FALSE
+  )
+  verdicts <- vapply(
+    ids,
+    function(eid) {
+      v <- confirmatory_hypothesis_verdict(state, eid, result = result)
+      if (is.na(v)) "" else v
+    },
+    character(1),
+    USE.NAMES = FALSE
+  )
+  data.frame(
+    id = ids,
+    path = paths,
+    sentence = sentences,
+    verdict = verdicts,
+    stringsAsFactors = FALSE
+  )
+}
+
+#' Colored status badge for one hypothesis verdict
+#' @keywords internal
+confirmatory_hypothesis_badge_ui <- function(verdict) {
+  verdict <- as.character(verdict %||% "")
+  lab <- confirmatory_hypothesis_verdict_label(verdict)
+  if (!nzchar(lab)) return(NULL)
+  shiny::span(
+    class = paste("smt-hyp-badge", paste0("smt-hyp-badge-", verdict)),
+    lab
+  )
+}
+
+#' Compact power / false-detection chips for one hypothesis
+#' @keywords internal
+confirmatory_hypothesis_rates_ui <- function(power = NA_real_, fdr = NA_real_) {
+  parts <- character()
+  if (is.finite(power)) {
+    parts <- c(parts, sprintf("power %.0f%%", 100 * as.numeric(power)))
+  }
+  if (is.finite(fdr)) {
+    parts <- c(parts, sprintf("false det. %.0f%%", 100 * as.numeric(fdr)))
+  }
+  if (!length(parts)) return(NULL)
+  shiny::span(
+    class = "smt-hyp-rates",
+    paste(parts, collapse = " · ")
+  )
+}
+
+#' One hypothesis row (badge + sentence) for Results / Report
+#'
+#' @param power Optional Monte Carlo detection rate at data N.
+#' @param fdr Optional Monte Carlo false-detection rate at data N (null).
+#' @keywords internal
+confirmatory_hypothesis_row_ui <- function(sentence, verdict = "",
+                                          power = NA_real_,
+                                          fdr = NA_real_) {
+  badge <- confirmatory_hypothesis_badge_ui(verdict)
+  rates <- confirmatory_hypothesis_rates_ui(power = power, fdr = fdr)
+  shiny::tags$p(
+    class = "smt-hypotheses-sentence",
+    if (!is.null(badge)) badge,
+    shiny::span(class = "smt-hypotheses-text", sentence),
+    if (!is.null(rates)) rates
+  )
+}
+
+#' HTML body (paragraphs) for confirmatory hypotheses
+#' @keywords internal
+confirmatory_hypotheses_html_body <- function(state, result = NULL) {
+  df <- confirmatory_hypotheses_df(state, result = result)
+  if (!nrow(df)) {
+    return("<p><em>No confirmatory structural links yet.</em></p>\n")
+  }
+  paste0(
+    vapply(seq_len(nrow(df)), function(i) {
+      s <- df$sentence[[i]]
+      v <- df$verdict[[i]]
+      lab <- confirmatory_hypothesis_verdict_label(v)
+      if (nzchar(lab)) {
+        sprintf(
+          "<p><strong>[%s]</strong> %s</p>\n",
+          html_escape_text(lab),
+          html_escape_text(s)
+        )
+      } else {
+        sprintf("<p>%s</p>\n", html_escape_text(s))
+      }
+    }, character(1)),
+    collapse = ""
+  )
+}
+
+#' LaTeX body for confirmatory hypotheses
+#' @keywords internal
+confirmatory_hypotheses_latex_body <- function(state, result = NULL) {
+  df <- confirmatory_hypotheses_df(state, result = result)
+  if (!nrow(df)) {
+    return("\\textit{No confirmatory structural links yet.}\n")
+  }
+  paste0(
+    vapply(seq_len(nrow(df)), function(i) {
+      s <- df$sentence[[i]]
+      v <- df$verdict[[i]]
+      lab <- confirmatory_hypothesis_verdict_label(v)
+      if (nzchar(lab)) {
+        paste0(
+          "\\textbf{[", latex_escape_text(lab), "]} ",
+          latex_escape_text(s), "\n\n"
+        )
+      } else {
+        paste0(latex_escape_text(s), "\n\n")
+      }
+    }, character(1)),
+    collapse = ""
+  )
+}
+
+#' Overall + per-hypothesis rates from a quick power-at-N result
+#'
+#' @return list with `n`, `metrics` (overall text), and `rates` data.frame
+#'   (`edge_id`, `power`, `fdr`), or NULL.
+#' @keywords internal
+smt_power_at_n_hypothesis_rates <- function(pw) {
+  if (is.null(pw) || is.null(pw$power) || !nrow(pw$power)) return(NULL)
+  n <- pw$n_data %||% attr(pw$power, "n_data")
+  if (is.null(n) || !is.finite(n)) {
+    n <- max(as.numeric(pw$power$n), na.rm = TRUE)
+  }
+  n <- as.integer(n)
+  metrics <- format_power_metrics_at_n(pw$power, pw$fdr, n)
+  ep <- smt_power_edge_rates_at_n(pw, n = n)
+  ef <- NULL
+  if (!is.null(pw$edge_fdr) && nrow(pw$edge_fdr)) {
+    ef_pw <- list(edge_power = pw$edge_fdr)
+    ef <- smt_power_edge_rates_at_n(ef_pw, n = n)
+  }
+  ids <- character()
+  if (!is.null(ep) && nrow(ep)) ids <- union(ids, as.character(ep$edge_id))
+  if (!is.null(ef) && nrow(ef)) ids <- union(ids, as.character(ef$edge_id))
+  if (!length(ids)) {
+    return(list(n = n, metrics = metrics, rates = data.frame(
+      edge_id = character(),
+      power = numeric(),
+      fdr = numeric(),
+      stringsAsFactors = FALSE
+    )))
+  }
+  power_v <- stats::setNames(rep(NA_real_, length(ids)), ids)
+  fdr_v <- stats::setNames(rep(NA_real_, length(ids)), ids)
+  if (!is.null(ep) && nrow(ep)) {
+    power_v[as.character(ep$edge_id)] <- as.numeric(ep$power)
+  }
+  if (!is.null(ef) && nrow(ef)) {
+    # edge_fdr stores null detection rate in the `power` column
+    fdr_v[as.character(ef$edge_id)] <- as.numeric(ef$power)
+  }
+  list(
+    n = n,
+    metrics = metrics,
+    rates = data.frame(
+      edge_id = ids,
+      power = as.numeric(power_v[ids]),
+      fdr = as.numeric(fdr_v[ids]),
+      stringsAsFactors = FALSE
+    )
+  )
+}
+
+#' Shiny UI for the Results "Hypotheses" summary
+#'
+#' @param pin Optional pin control (report module toggle).
+#' @param result Optional fit result for Confirmed / Infirmed / Undecided badges.
+#' @param power_at_n Optional quick power-at-N result; when present, shows
+#'   overall rates at the top and per-hypothesis power / false-detection.
+#' @keywords internal
+confirmatory_hypotheses_ui <- function(state, pin = NULL, result = NULL,
+                                       power_at_n = NULL) {
+  df <- confirmatory_hypotheses_df(state, result = result)
+  if (!nrow(df)) return(NULL)
+  hyp_rates <- smt_power_at_n_hypothesis_rates(power_at_n)
+  rate_map <- NULL
+  if (!is.null(hyp_rates) && nrow(hyp_rates$rates)) {
+    rate_map <- hyp_rates$rates
+  }
+  paras <- lapply(seq_len(nrow(df)), function(i) {
+    eid <- as.character(df$id[[i]])
+    pwr <- NA_real_
+    fd <- NA_real_
+    if (!is.null(rate_map)) {
+      hit <- rate_map[as.character(rate_map$edge_id) == eid, , drop = FALSE]
+      if (nrow(hit)) {
+        pwr <- hit$power[[1]]
+        fd <- hit$fdr[[1]]
+      }
+    }
+    confirmatory_hypothesis_row_ui(
+      df$sentence[[i]],
+      df$verdict[[i]],
+      power = pwr,
+      fdr = fd
+    )
+  })
+  overall <- NULL
+  if (!is.null(hyp_rates) && nzchar(hyp_rates$metrics %||% "")) {
+    overall <- shiny::div(
+      class = "smt-hypotheses-power-overall",
+      shiny::tags$strong(sprintf(
+        "At N = %s",
+        format(as.integer(hyp_rates$n), big.mark = ",")
+      )),
+      shiny::span(
+        class = "smt-hypotheses-power-overall-metrics",
+        paste0(" · ", hyp_rates$metrics)
+      )
+    )
+  }
+  shiny::div(
+    class = "smt-hypotheses",
+    smt_report_section_head("Hypotheses", pin = pin),
+    overall,
+    shiny::div(class = "smt-hypotheses-body", paras)
+  )
 }
 
 #' Copy of state with confirmatory expected effects set to 0
@@ -1003,6 +1466,7 @@ power_recommended_n_layer <- function(recommended_n) {
 power_eval_and_merge <- function(state, null_state, n_vals, n_reps, seed,
                                  conf_ids, mode, alpha, criterion,
                                  power, fdr, edge_power = NULL,
+                                 edge_fdr = NULL,
                                  progress = NULL,
                                  progress_offset = 0L, progress_total = NULL,
                                  conf_adjust = "none",
@@ -1012,7 +1476,8 @@ power_eval_and_merge <- function(state, null_state, n_vals, n_reps, seed,
   n_vals <- n_vals[is.finite(n_vals) & n_vals >= 10L]
   if (!length(n_vals)) {
     return(list(
-      power = power, fdr = fdr, edge_power = edge_power, done = progress_offset
+      power = power, fdr = fdr, edge_power = edge_power,
+      edge_fdr = edge_fdr, done = progress_offset
     ))
   }
   units_half <- length(n_vals) * n_reps
@@ -1039,8 +1504,135 @@ power_eval_and_merge <- function(state, null_state, n_vals, n_reps, seed,
     power = merge_power_curve_rows(power, alt$power),
     fdr = merge_fdr_curve_rows(fdr, null$counts),
     edge_power = merge_edge_power_rows(edge_power, alt$edge_power),
+    # Null per-edge detection rate = per-hypothesis false detection rate
+    edge_fdr = merge_edge_power_rows(edge_fdr, null$edge_power),
     done = progress_offset + 2L * units_half,
     null_seed = null_seed
+  )
+}
+
+#' Quick Monte Carlo power + FDR at one sample size (e.g. data N)
+#'
+#' Thin wrapper around [run_confirmatory_power()] with a single-N grid and no
+#' N* refinement — meant for a post-Run check, not sample-size planning.
+#' @keywords internal
+run_confirmatory_power_at_n <- function(state, n, n_reps = 80L, seed = 1L,
+                                        mode = c("pvalue", "search"),
+                                        alpha = 0.05,
+                                        criterion = c("aic", "bic"),
+                                        conf_adjust = c("holm", "none", "bonferroni", "BH"),
+                                        min_weight = 0,
+                                        latent_score_method = "own",
+                                        progress = NULL) {
+  mode <- match.arg(mode)
+  criterion <- match.arg(criterion)
+  conf_adjust <- match.arg(conf_adjust)
+  n <- as.integer(n)
+  if (!is.finite(n) || n < 10L) {
+    stop("Power-at-N needs a sample size of at least 10.", call. = FALSE)
+  }
+  n_reps <- as.integer(n_reps)
+  if (!is.finite(n_reps) || n_reps < 10L) n_reps <- 80L
+  if (n_reps > 500L) n_reps <- 500L
+  pw <- run_confirmatory_power(
+    state,
+    n_max = n,
+    n_reps = n_reps,
+    seed = seed,
+    mode = mode,
+    alpha = alpha,
+    criterion = criterion,
+    conf_adjust = conf_adjust,
+    min_weight = min_weight,
+    latent_score_method = latent_score_method,
+    progress = progress,
+    n_steps = 0L,
+    n_grid = n,
+    n_cap = max(n, 10L)
+  )
+  pw$quick_at_n <- TRUE
+  pw$n_data <- n
+  pw
+}
+
+#' Offer modal: quick power check at the analysis sample size
+#' @keywords internal
+smt_power_at_n_offer_modal <- function(n, n_conf = 1L, reps = 80L) {
+  n <- as.integer(n %||% NA_integer_)
+  n_conf <- as.integer(n_conf %||% 1L)
+  reps <- as.integer(reps %||% 80L)
+  if (!is.finite(n) || n < 10L) n <- 10L
+  if (!is.finite(n_conf) || n_conf < 1L) n_conf <- 1L
+  if (!is.finite(reps) || reps < 10L) reps <- 80L
+  shiny::modalDialog(
+    title = NULL,
+    easyClose = TRUE,
+    fade = TRUE,
+    size = "m",
+    footer = shiny::tagList(
+      shiny::actionButton(
+        "power_at_n_skip",
+        "Skip",
+        class = "smt-btn smt-btn-secondary"
+      ),
+      shiny::actionButton(
+        "power_at_n_run",
+        "Check power at N",
+        class = "smt-btn smt-btn-primary"
+      )
+    ),
+    shiny::div(
+      class = "smt-power-at-n-modal",
+      shiny::div(
+        class = "smt-power-modal-hero",
+        shiny::div(class = "smt-welcome-kicker", "Hypotheses"),
+        shiny::h3("Quick power check?"),
+        shiny::p(
+          class = "smt-power-modal-lead",
+          sprintf(
+            paste(
+              "Estimate detection power and false-detection risk for your %d",
+              "confirmatory hypothesis(es) at N = %s (your current data),",
+              "using Expected b and residual SDs (%d Monte Carlo replications)."
+            ),
+            n_conf,
+            format(n, big.mark = ","),
+            reps
+          )
+        )
+      ),
+      shiny::helpText(
+        "This is a single-N check, not a full N* curve. Use Run power… when you ",
+        "want recommended sample size. Bayesian Framework is not supported here."
+      )
+    )
+  )
+}
+
+#' Compact Results summary for a quick power-at-N check
+#'
+#' Rates are shown on the Hypotheses section; this standalone block is unused
+#' (kept for callers / tests that still invoke it).
+#' @keywords internal
+smt_power_at_n_summary_ui <- function(pw) {
+  hyp <- smt_power_at_n_hypothesis_rates(pw)
+  if (is.null(hyp)) return(NULL)
+  shiny::div(
+    class = "smt-power-at-n-summary",
+    shiny::div(
+      class = "smt-power-at-n-summary-head",
+      shiny::tags$strong(sprintf(
+        "Power at N = %s",
+        format(as.integer(hyp$n), big.mark = ",")
+      )),
+      if (nzchar(hyp$metrics %||% "")) {
+        shiny::span(class = "smt-power-at-n-metrics", paste0(" · ", hyp$metrics))
+      }
+    ),
+    shiny::helpText(
+      "Shown next to each hypothesis (power and per-link false detection). ",
+      "Open Run power… for an N* curve."
+    )
   )
 }
 
@@ -1150,12 +1742,14 @@ run_confirmatory_power <- function(state, n_max = NULL, n_reps = 100L, seed = 1L
   power <- NULL
   fdr <- NULL
   edge_power <- NULL
+  edge_fdr <- NULL
   done <- 0L
   require_zero_null <- !identical(mode, "pvalue")
   smt_power_progress(progress, 0L, total)
   ev <- power_eval_and_merge(
     state, null_state, n_grid, n_reps, seed, conf_ids,
-    mode, alpha, criterion, power, fdr, edge_power = edge_power,
+    mode, alpha, criterion, power, fdr,
+    edge_power = edge_power, edge_fdr = edge_fdr,
     progress = progress,
     progress_offset = 0L, progress_total = total,
     conf_adjust = conf_adjust, min_weight = min_weight,
@@ -1164,6 +1758,7 @@ run_confirmatory_power <- function(state, n_max = NULL, n_reps = 100L, seed = 1L
   power <- ev$power
   fdr <- ev$fdr
   edge_power <- ev$edge_power
+  edge_fdr <- ev$edge_fdr
   done <- ev$done
   null_seed <- ev$null_seed
 
@@ -1186,7 +1781,8 @@ run_confirmatory_power <- function(state, n_max = NULL, n_reps = 100L, seed = 1L
     step_seed <- as.integer(seed + done + 17L * step)
     ev <- power_eval_and_merge(
       state, null_state, n_next, n_reps, step_seed, conf_ids,
-      mode, alpha, criterion, power, fdr, edge_power = edge_power,
+      mode, alpha, criterion, power, fdr,
+      edge_power = edge_power, edge_fdr = edge_fdr,
       progress = progress,
       progress_offset = done, progress_total = total,
       conf_adjust = conf_adjust, min_weight = min_weight,
@@ -1195,6 +1791,7 @@ run_confirmatory_power <- function(state, n_max = NULL, n_reps = 100L, seed = 1L
     power <- ev$power
     fdr <- ev$fdr
     edge_power <- ev$edge_power
+    edge_fdr <- ev$edge_fdr
     done <- ev$done
     recommended_n_raw <- recommend_power_sample_size(
       power, fdr, require_zero_null = require_zero_null
@@ -1227,6 +1824,12 @@ run_confirmatory_power <- function(state, n_max = NULL, n_reps = 100L, seed = 1L
       m <- edge_prior(state, eid)$mean
       if (is.finite(m)) as.numeric(m) else NA_real_
     }, numeric(1))
+  }
+  if (!is.null(edge_fdr) && nrow(edge_fdr)) {
+    edge_fdr <- edge_fdr[order(edge_fdr$n, edge_fdr$edge_id), , drop = FALSE]
+    rownames(edge_fdr) <- NULL
+    labs_f <- confirmatory_edge_warning_labels(state, edge_fdr$edge_id)
+    edge_fdr$label <- labs_f
   }
 
   smt_power_progress(progress, total, total)
@@ -1263,6 +1866,7 @@ run_confirmatory_power <- function(state, n_max = NULL, n_reps = 100L, seed = 1L
     power = power,
     fdr = fdr,
     edge_power = edge_power,
+    edge_fdr = edge_fdr,
     recommended_n = recommended_n,
     recommended_n_raw = recommended_n_raw,
     recommended_n_coarse = recommended_coarse,

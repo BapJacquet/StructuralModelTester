@@ -475,6 +475,8 @@ report_module_to_latex <- function(mod, state, result, power,
         tex <- paste0(tex, eq, "\n")
       }
     }
+  } else if (identical(typ, "hypotheses")) {
+    tex <- paste0(tex, confirmatory_hypotheses_latex_body(state, result = result))
   } else if (identical(typ, "residual")) {
     bn <- paste0("fig_resid_", gsub("[^A-Za-z0-9_]", "", mod$uid %||% "x"))
     cap <- paste("Residual diagnostics —", title)
@@ -780,6 +782,8 @@ report_module_html_clipboard <- function(mod, state, result = NULL, power = NULL
         )
       }
     }
+  } else if (identical(typ, "hypotheses")) {
+    parts <- c(parts, confirmatory_hypotheses_html_body(state, result = result))
   } else if (identical(typ, "residual") || identical(typ, "edge_plot")) {
     parts <- c(
       parts,
