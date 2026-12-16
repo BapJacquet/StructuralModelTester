@@ -73,13 +73,14 @@ smt_field_help_topics <- function() {
           ),
           cons = c(
             "p answers “compatibility with a sharp null”, not practical importance.",
-            "Does not use your Expected b ± SD as a prior."
+            "Does not use Expected effects (b ± SD) as a prior."
           )
         ),
         list(
           label = "Bayesian (brms)",
           summary = paste(
-            "Stan sampling with normal priors from Expected b ± SD.",
+            "Stan sampling with normal priors from Expected effects (raw b ± SD;",
+            "optional standardized β entry in the Expected effects modal).",
             "Reports posterior mean, HDI, pd, ROPE, and log BF10."
           ),
           pros = c(

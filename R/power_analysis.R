@@ -2532,7 +2532,15 @@ smt_power_targets_ui <- function(state) {
   if (!length(conf_ids)) {
     return(shiny::div(
       class = "smt-power-targets smt-power-targets-empty",
-      shiny::tags$strong("No confirmatory structural links."),
+      shiny::div(
+        class = "smt-power-targets-head",
+        shiny::tags$strong("No confirmatory structural links."),
+        shiny::actionButton(
+          "open_expected_effects_from_power",
+          "Define expected effects\u2026",
+          class = "smt-btn smt-btn-small smt-power-targets-edit"
+        )
+      ),
       shiny::span(" Add at least one confirmatory path before running power.")
     ))
   }
@@ -2575,7 +2583,12 @@ smt_power_targets_ui <- function(state) {
           class = "smt-power-targets-warn",
           sprintf(" · %d with b = 0", length(zero_ids))
         )
-      }
+      },
+      shiny::actionButton(
+        "open_expected_effects_from_power",
+        "Define expected effects\u2026",
+        class = "smt-btn smt-btn-small smt-power-targets-edit"
+      )
     ),
     shiny::tags$ul(class = "smt-power-targets-list", items)
   )
@@ -2621,7 +2634,7 @@ smt_power_modal <- function(reps = 100L,
         shiny::p(
           class = "smt-power-modal-lead",
           sprintf(
-            "Monte Carlo detection curve for confirmatory links. Uses Samples = %s from the Simulation panel (seed, expected effects, residual SD).",
+            "Monte Carlo detection curve for confirmatory links. Uses Samples = %s from the Simulation panel (seed, residual SD) and Expected effects (Define expected effects\u2026; raw b means).",
             format(sim_n, big.mark = ",")
           )
         )

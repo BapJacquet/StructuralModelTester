@@ -2225,6 +2225,10 @@ body.smt-resizing-v * {
 }
 
 .smt-power-targets-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
   font-size: 12.5px;
   margin-bottom: 6px;
 }
@@ -2300,8 +2304,67 @@ body.smt-resizing-v * {
   margin-top: 10px;
 }
 
+.smt-power-targets-edit {
+  margin-left: auto;
+}
+
 @media (max-width: 720px) {
   .smt-power-modal-fields {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* Expected effects modal -------------------------------------------------- */
+.smt-effects-modal {
+  padding: 18px 18px 8px;
+}
+
+.smt-effects-modal-hero {
+  margin-bottom: 12px;
+}
+
+.smt-effects-modal-lead {
+  color: var(--smt-muted);
+  margin: 0;
+  max-width: 42rem;
+}
+
+.smt-effects-modal-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+  gap: 16px 20px;
+  align-items: start;
+}
+
+.smt-effects-modal-controls .shiny-input-container {
+  margin-bottom: 10px !important;
+}
+
+.smt-effects-fields {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px 12px;
+}
+
+.smt-effects-modal-plot {
+  border: 1px solid var(--smt-border);
+  border-radius: 6px;
+  padding: 8px;
+  background: #fafafa;
+  min-height: 280px;
+}
+
+.smt-edge-effects-btn-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+@media (max-width: 720px) {
+  .smt-effects-modal-grid {
+    grid-template-columns: 1fr;
+  }
+  .smt-effects-fields {
     grid-template-columns: 1fr;
   }
 }

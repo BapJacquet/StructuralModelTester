@@ -1,3 +1,24 @@
+test_that("estimate ± SE uses braced MathJax nucleus and plain captions", {
+  expect_identical(
+    StructuralModelTester:::format_est_se_tex(0.1, 0.15),
+    "{0.10}^{\\pm 0.15}"
+  )
+  set.seed(1)
+  dat <- data.frame(X = rnorm(40), Y = rnorm(40))
+  st <- StructuralModelTester:::empty_model_state()
+  st <- StructuralModelTester:::add_node(st, "X", observed_column = "X")
+  st <- StructuralModelTester:::add_node(st, "Y", observed_column = "Y")
+  st <- StructuralModelTester:::add_edge(
+    st, st$nodes$id[[1]], st$nodes$id[[2]], type = "confirmatory"
+  )
+  html <- as.character(StructuralModelTester:::format_best_equations_html(
+    StructuralModelTester:::fit_pvalue_model(st, dat, mark_nonsig = FALSE), st
+  ))
+  expect_true(grepl("estimate \u00b1 SE", html, fixed = TRUE))
+  # Empty \(^{…}\) captions are invalid TeX and show as Math Processing Error
+  expect_false(grepl("\\(^{", html, fixed = TRUE))
+})
+
 test_that("negative coefficients join with minus not plus-minus", {
   expect_equal(
     StructuralModelTester:::join_eta_tex_parts(c("1.00", "-0.15 \\cdot X")),

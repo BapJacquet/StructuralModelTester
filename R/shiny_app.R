@@ -193,7 +193,7 @@ smt_ui <- function() {
             shiny::conditionalPanel(
               condition = "input.inference_mode == 'bayes'",
               shiny::helpText(
-                "Expected b ± SD is the normal prior. Use the ? icons for HDI, ROPE, and joint vs independent equations."
+                "Expected effects (raw b ± SD) are the normal priors — edit via Expected effects… on a selected link. Use the ? icons for HDI, ROPE, and equations."
               ),
               shiny::radioButtons(
                 "bayes_structure",
@@ -536,77 +536,16 @@ smt_ui <- function() {
                     )
                   ),
                   shiny::div(
-                    class = "smt-edge-prior-inline",
-                    `data-rel` = "linear",
+                    class = "smt-edge-effects-btn-wrap",
                     title = paste(
-                      "Expected coefficients: Simulate / power, and normal priors when Framework is Bayesian (brms).",
-                      "b / λ = linear slope or measurement loading;",
-                      "b² / b³ = centered higher powers when the link is quadratic/cubic.",
-                      "± = prior SD (uncertainty)."
+                      "Expected coefficients for Simulate / power, and normal priors",
+                      "when Framework is Bayesian (brms)."
                     ),
-                    shiny::span(class = "smt-prior-row-lab", "Expected"),
-                    shiny::div(
-                      class = "smt-prior-term",
-                      `data-deg` = "1",
-                      shiny::span(class = "smt-prior-term-lab", "b"),
-                      shiny::numericInput(
-                        "prior_mean_selected",
-                        label = NULL,
-                        value = 0,
-                        step = 0.1,
-                        width = "54px"
-                      ),
-                      shiny::span(class = "smt-prior-pm", "\u00b1"),
-                      shiny::numericInput(
-                        "prior_sd_selected",
-                        label = NULL,
-                        value = 1,
-                        min = 0.01,
-                        step = 0.1,
-                        width = "48px"
-                      )
-                    ),
-                    shiny::div(
-                      class = "smt-prior-term",
-                      `data-deg` = "2",
-                      shiny::span(class = "smt-prior-term-lab", "b\u00B2"),
-                      shiny::numericInput(
-                        "prior_mean2_selected",
-                        label = NULL,
-                        value = 0,
-                        step = 0.1,
-                        width = "54px"
-                      ),
-                      shiny::span(class = "smt-prior-pm", "\u00b1"),
-                      shiny::numericInput(
-                        "prior_sd2_selected",
-                        label = NULL,
-                        value = 1,
-                        min = 0.01,
-                        step = 0.1,
-                        width = "48px"
-                      )
-                    ),
-                    shiny::div(
-                      class = "smt-prior-term",
-                      `data-deg` = "3",
-                      shiny::span(class = "smt-prior-term-lab", "b\u00B3"),
-                      shiny::numericInput(
-                        "prior_mean3_selected",
-                        label = NULL,
-                        value = 0,
-                        step = 0.1,
-                        width = "54px"
-                      ),
-                      shiny::span(class = "smt-prior-pm", "\u00b1"),
-                      shiny::numericInput(
-                        "prior_sd3_selected",
-                        label = NULL,
-                        value = 1,
-                        min = 0.01,
-                        step = 0.1,
-                        width = "48px"
-                      )
+                    shiny::actionButton(
+                      "open_expected_effects",
+                      "Expected effects\u2026",
+                      class = "smt-btn smt-btn-small",
+                      disabled = TRUE
                     )
                   )
                 ),
@@ -778,11 +717,7 @@ smt_server <- function(input, output, session) {
     ps <- power_settings_rv()
     sim_n <- shiny::isolate(input$sim_n)
     if (is.null(sim_n) || !is.finite(sim_n)) sim_n <- 500
-    # Flush selected-edge Expected b so the target list matches the panel.
-    # merge_edge_priors_from_inputs is defined later in this server(); resolved at call time.
     st <- ensure_edge_to_port(state())
-    st <- merge_edge_priors_from_inputs(st)$state
-    state(st)
     shiny::showModal(smt_power_modal(
       reps = ps$reps %||% 100L,
       steps = ps$steps %||% 3L,
@@ -1341,8 +1276,7 @@ smt_server <- function(input, output, session) {
     filename = function() paste0("structural-model-", Sys.Date(), ".json"),
     content = function(file) {
       prep <- tryCatch(sync_prepare_from_inputs(), error = function(e) prepare_rv())
-      st <- merge_edge_priors_from_inputs(state())$state
-      st <- flush_sim_params_from_inputs(st)
+      st <- flush_sim_params_from_inputs(state())
       state(st)
       writeLines(model_to_json(st, prepare = prep), file)
     }
@@ -1698,119 +1632,287 @@ smt_server <- function(input, output, session) {
     eid
   })
 
-  # Flush Link-relationship prior fields into the selected structural edge.
-  # Never clears fit results — priors are storage-only for later simulation / Bayes.
-  merge_edge_priors_from_inputs <- function(st, edge_id = NULL) {
-    st <- ensure_edge_priors(st)
-    if (!nrow(st$edges)) return(list(state = st, changed = FALSE))
-    eid <- edge_id
-    if (is.null(eid)) eid <- shiny::isolate(selected_structural_edge_id())
-    if (is.null(eid)) return(list(state = st, changed = FALSE))
-    m <- input$prior_mean_selected
-    s <- input$prior_sd_selected
-    if (is.null(m) || is.null(s) || length(m) != 1L || length(s) != 1L) {
-      return(list(state = st, changed = FALSE))
-    }
-    if (is.na(m) || is.na(s)) return(list(state = st, changed = FALSE))
-    m2 <- input$prior_mean2_selected
-    s2 <- input$prior_sd2_selected
-    m3 <- input$prior_mean3_selected
-    s3 <- input$prior_sd3_selected
-    mean2 <- if (!is.null(m2) && length(m2) == 1L && is.finite(m2)) as.numeric(m2) else NULL
-    sd2 <- if (!is.null(s2) && length(s2) == 1L && is.finite(s2) && s2 > 0) as.numeric(s2) else NULL
-    mean3 <- if (!is.null(m3) && length(m3) == 1L && is.finite(m3)) as.numeric(m3) else NULL
-    sd3 <- if (!is.null(s3) && length(s3) == 1L && is.finite(s3) && s3 > 0) as.numeric(s3) else NULL
-    cur <- edge_prior(st, eid)
-    same <- isTRUE(all.equal(cur$mean, as.numeric(m), tolerance = 1e-9)) &&
-      isTRUE(all.equal(cur$sd, as.numeric(s), tolerance = 1e-9)) &&
-      (is.null(mean2) || isTRUE(all.equal(cur$mean2, mean2, tolerance = 1e-9))) &&
-      (is.null(sd2) || isTRUE(all.equal(cur$sd2, sd2, tolerance = 1e-9))) &&
-      (is.null(mean3) || isTRUE(all.equal(cur$mean3, mean3, tolerance = 1e-9))) &&
-      (is.null(sd3) || isTRUE(all.equal(cur$sd3, sd3, tolerance = 1e-9)))
-    if (same) return(list(state = st, changed = FALSE))
-    st <- set_edge_prior(
-      st, eid,
-      mean = m, sd = s,
-      mean2 = mean2, sd2 = sd2,
-      mean3 = mean3, sd3 = sd3
-    )
-    list(state = st, changed = TRUE)
-  }
+  # Expected-effects modal (drafts stay raw-b until Apply)
+  effects_drafts <- shiny::reactiveVal(list())
+  effects_return_to_power <- shiny::reactiveVal(FALSE)
+  effects_scale_rv <- shiny::reactiveVal("raw")
+  effects_last_edge_id <- shiny::reactiveVal(NULL)
 
-  # How many programmatic prior updates to ignore (mean/sd × 3 degrees = 6).
-  skip_prior_writes_left <- shiny::reactiveVal(0L)
-  last_prior_edge_id <- shiny::reactiveVal(NULL)
-
-  sync_prior_inputs <- function(pr) {
-    skip_prior_writes_left(6L)
-    shiny::updateNumericInput(session, "prior_mean_selected", value = pr$mean)
-    shiny::updateNumericInput(session, "prior_sd_selected", value = pr$sd)
-    shiny::updateNumericInput(session, "prior_mean2_selected", value = pr$mean2)
-    shiny::updateNumericInput(session, "prior_sd2_selected", value = pr$sd2)
-    shiny::updateNumericInput(session, "prior_mean3_selected", value = pr$mean3)
-    shiny::updateNumericInput(session, "prior_sd3_selected", value = pr$sd3)
-  }
-
-  shiny::observeEvent(selected_structural_edge_id(), {
-    new_eid <- selected_structural_edge_id()
-    old_eid <- shiny::isolate(last_prior_edge_id())
-    # Persist edits for the edge that was shown before this selection change
-    if (!is.null(old_eid) && !identical(old_eid, new_eid)) {
-      merged <- merge_edge_priors_from_inputs(state(), edge_id = old_eid)
-      if (isTRUE(merged$changed)) {
-        skip_graph_render(TRUE)
-        state(merged$state)
-      }
-    }
-    last_prior_edge_id(new_eid)
-    if (is.null(new_eid)) {
-      sync_prior_inputs(list(
-        mean = 0, sd = 1, mean2 = 0, sd2 = 1, mean3 = 0, sd3 = 1
-      ))
-      return()
-    }
-    sync_prior_inputs(edge_prior(state(), new_eid))
-  }, ignoreNULL = FALSE)
-
-  flush_prior_input_write <- function() {
-    left <- shiny::isolate(skip_prior_writes_left())
-    if (left > 0L) {
-      skip_prior_writes_left(left - 1L)
-      return(invisible(NULL))
-    }
-    if (!inspector_writes_allowed()) return(invisible(NULL))
+  shiny::observe({
     eid <- selected_structural_edge_id()
-    if (is.null(eid)) return(invisible(NULL))
-    merged <- merge_edge_priors_from_inputs(state(), edge_id = eid)
-    if (!isTRUE(merged$changed)) return(invisible(NULL))
-    skip_graph_render(TRUE)
-    state(merged$state)
+    shiny::updateActionButton(
+      session,
+      "open_expected_effects",
+      disabled = is.null(eid)
+    )
+  })
+
+  seed_effects_drafts <- function(st) {
+    pe <- structural_prior_edges(st)
+    drafts <- lapply(pe$id, function(eid) {
+      pr <- edge_prior(st, eid)
+      list(
+        mean = as.numeric(pr$mean %||% 0),
+        sd = as.numeric(pr$sd %||% 1),
+        mean2 = as.numeric(pr$mean2 %||% 0),
+        sd2 = as.numeric(pr$sd2 %||% 1),
+        mean3 = as.numeric(pr$mean3 %||% 0),
+        sd3 = as.numeric(pr$sd3 %||% 1)
+      )
+    })
+    names(drafts) <- pe$id
+    effects_drafts(drafts)
+    invisible(drafts)
+  }
+
+  effects_display_values <- function(raw, scale, sx, sy) {
+    if (identical(scale, "std")) {
+      list(
+        mean = raw_b_to_std_beta(raw$mean, sx, sy),
+        sd = raw_b_to_std_beta(raw$sd, sx, sy),
+        mean2 = raw_b_to_std_beta(raw$mean2, sx, sy),
+        sd2 = raw_b_to_std_beta(raw$sd2, sx, sy),
+        mean3 = raw_b_to_std_beta(raw$mean3, sx, sy),
+        sd3 = raw_b_to_std_beta(raw$sd3, sx, sy)
+      )
+    } else {
+      raw
+    }
+  }
+
+  sync_effects_inputs_from_draft <- function(eid) {
+    st <- shiny::isolate(state())
+    dat <- shiny::isolate(analysis_rv())
+    drafts <- shiny::isolate(effects_drafts())
+    raw <- drafts[[eid]]
+    if (is.null(raw)) {
+      raw <- list(mean = 0, sd = 1, mean2 = 0, sd2 = 1, mean3 = 0, sd3 = 1)
+    }
+    sc <- expected_effect_scales(st, dat, eid)
+    scale <- shiny::isolate(effects_scale_rv())
+    disp <- effects_display_values(raw, scale, sc$sx, sc$sy)
+    shiny::updateNumericInput(session, "eff_mean", value = disp$mean)
+    shiny::updateNumericInput(session, "eff_sd", value = max(disp$sd, 0.01))
+    shiny::updateNumericInput(session, "eff_mean2", value = disp$mean2)
+    shiny::updateNumericInput(session, "eff_sd2", value = max(disp$sd2, 0.01))
+    shiny::updateNumericInput(session, "eff_mean3", value = disp$mean3)
+    shiny::updateNumericInput(session, "eff_sd3", value = max(disp$sd3, 0.01))
+  }
+
+  read_effects_inputs_as_raw <- function(eid) {
+    st <- shiny::isolate(state())
+    dat <- shiny::isolate(analysis_rv())
+    sc <- expected_effect_scales(st, dat, eid)
+    scale <- shiny::isolate(effects_scale_rv())
+    m <- as.numeric(input$eff_mean %||% 0)
+    s <- as.numeric(input$eff_sd %||% 1)
+    m2 <- as.numeric(input$eff_mean2 %||% 0)
+    s2 <- as.numeric(input$eff_sd2 %||% 1)
+    m3 <- as.numeric(input$eff_mean3 %||% 0)
+    s3 <- as.numeric(input$eff_sd3 %||% 1)
+    if (!is.finite(m)) m <- 0
+    if (!is.finite(s) || s <= 0) s <- 1
+    if (!is.finite(m2)) m2 <- 0
+    if (!is.finite(s2) || s2 <= 0) s2 <- 1
+    if (!is.finite(m3)) m3 <- 0
+    if (!is.finite(s3) || s3 <= 0) s3 <- 1
+    if (identical(scale, "std")) {
+      list(
+        mean = std_beta_to_raw_b(m, sc$sx, sc$sy),
+        sd = max(std_beta_to_raw_b(s, sc$sx, sc$sy), 0.01),
+        mean2 = std_beta_to_raw_b(m2, sc$sx, sc$sy),
+        sd2 = max(std_beta_to_raw_b(s2, sc$sx, sc$sy), 0.01),
+        mean3 = std_beta_to_raw_b(m3, sc$sx, sc$sy),
+        sd3 = max(std_beta_to_raw_b(s3, sc$sx, sc$sy), 0.01)
+      )
+    } else {
+      list(mean = m, sd = s, mean2 = m2, sd2 = s2, mean3 = m3, sd3 = s3)
+    }
+  }
+
+  persist_effects_current_edge_to_drafts <- function() {
+    eid <- shiny::isolate(effects_last_edge_id())
+    if (is.null(eid) || !nzchar(eid)) return(invisible(NULL))
+    if (is.null(input$eff_mean)) return(invisible(NULL))
+    drafts <- shiny::isolate(effects_drafts())
+    drafts[[eid]] <- read_effects_inputs_as_raw(eid)
+    effects_drafts(drafts)
     invisible(NULL)
   }
 
-  shiny::observeEvent(input$prior_mean_selected, {
-    flush_prior_input_write()
-  }, ignoreInit = TRUE, ignoreNULL = TRUE)
+  smt_show_expected_effects_modal <- function(return_to_power = FALSE,
+                                               focus_id = NULL,
+                                               prefer_confirmatory = FALSE) {
+    st <- ensure_edge_to_port(state())
+    ids <- expected_effects_edge_ids(
+      st,
+      prefer_confirmatory = prefer_confirmatory,
+      focus_id = focus_id
+    )
+    choices <- expected_effects_edge_choices(st, ids)
+    seed_effects_drafts(st)
+    effects_return_to_power(isTRUE(return_to_power))
+    effects_scale_rv("raw")
+    sel <- if (length(ids)) ids[[1]] else NULL
+    effects_last_edge_id(sel)
+    shiny::showModal(smt_expected_effects_modal(
+      edge_choices = choices,
+      selected_id = sel,
+      scale = "raw",
+      return_to_power = return_to_power
+    ))
+    if (!is.null(sel)) {
+      session$onFlushed(function() {
+        sync_effects_inputs_from_draft(sel)
+        session$sendCustomMessage("smt_resize_plots", list())
+      }, once = TRUE)
+    }
+  }
 
-  shiny::observeEvent(input$prior_sd_selected, {
-    flush_prior_input_write()
-  }, ignoreInit = TRUE, ignoreNULL = TRUE)
+  shiny::observeEvent(input$open_expected_effects, {
+    focus <- selected_structural_edge_id()
+    if (is.null(focus)) return()
+    smt_show_expected_effects_modal(
+      return_to_power = FALSE,
+      focus_id = focus,
+      prefer_confirmatory = FALSE
+    )
+  }, ignoreInit = TRUE)
 
-  shiny::observeEvent(input$prior_mean2_selected, {
-    flush_prior_input_write()
-  }, ignoreInit = TRUE, ignoreNULL = TRUE)
+  shiny::observeEvent(input$open_expected_effects_from_power, {
+    smt_show_expected_effects_modal(
+      return_to_power = TRUE,
+      focus_id = NULL,
+      prefer_confirmatory = TRUE
+    )
+  }, ignoreInit = TRUE)
 
-  shiny::observeEvent(input$prior_sd2_selected, {
-    flush_prior_input_write()
-  }, ignoreInit = TRUE, ignoreNULL = TRUE)
+  shiny::observeEvent(input$eff_edge_id, {
+    new_eid <- as.character(input$eff_edge_id %||% "")[[1]]
+    if (!nzchar(new_eid)) return()
+    old_eid <- shiny::isolate(effects_last_edge_id())
+    if (!is.null(old_eid) && nzchar(old_eid) && !identical(old_eid, new_eid)) {
+      persist_effects_current_edge_to_drafts()
+    }
+    effects_last_edge_id(new_eid)
+    sync_effects_inputs_from_draft(new_eid)
+  }, ignoreInit = TRUE)
 
-  shiny::observeEvent(input$prior_mean3_selected, {
-    flush_prior_input_write()
-  }, ignoreInit = TRUE, ignoreNULL = TRUE)
+  shiny::observeEvent(input$eff_scale, {
+    new_scale <- as.character(input$eff_scale %||% "raw")[[1]]
+    if (!new_scale %in% c("raw", "std")) new_scale <- "raw"
+    old_scale <- shiny::isolate(effects_scale_rv())
+    if (identical(old_scale, new_scale)) return()
+    persist_effects_current_edge_to_drafts()
+    effects_scale_rv(new_scale)
+    eid <- shiny::isolate(effects_last_edge_id())
+    if (!is.null(eid) && nzchar(eid)) sync_effects_inputs_from_draft(eid)
+  }, ignoreInit = TRUE)
 
-  shiny::observeEvent(input$prior_sd3_selected, {
-    flush_prior_input_write()
-  }, ignoreInit = TRUE, ignoreNULL = TRUE)
+  output$eff_scale_note <- shiny::renderUI({
+    eid <- input$eff_edge_id
+    if (is.null(eid) || !nzchar(as.character(eid))) return(NULL)
+    st <- state()
+    dat <- analysis_rv()
+    sc <- expected_effect_scales(st, dat, as.character(eid)[[1]])
+    scale <- input$eff_scale %||% "raw"
+    shiny::helpText(
+      sprintf(
+        "sx = %.3g, sy = %.3g (%s \u2192 %s). %s",
+        sc$sx, sc$sy, sc$x_kind, sc$y_family,
+        if (identical(scale, "std")) {
+          "Editing standardized \u03B2; Apply stores raw b = \u03B2 · sy / sx. Categorical predictors use a 0/1 contrast SD."
+        } else {
+          "Editing raw b (simulation / power units)."
+        }
+      )
+    )
+  })
+
+  output$eff_show_poly2 <- shiny::reactive({
+    eid <- input$eff_edge_id
+    if (is.null(eid) || !nzchar(as.character(eid))) return(FALSE)
+    st <- state()
+    idx <- match(as.character(eid)[[1]], st$edges$id)
+    if (is.na(idx)) return(FALSE)
+    rk <- if ("rel_kind" %in% names(st$edges)) {
+      as.character(st$edges$rel_kind[[idx]] %||% "linear")
+    } else {
+      "linear"
+    }
+    rel_kind_degree(rk) >= 2L
+  })
+  shiny::outputOptions(output, "eff_show_poly2", suspendWhenHidden = FALSE)
+
+  output$eff_show_poly3 <- shiny::reactive({
+    eid <- input$eff_edge_id
+    if (is.null(eid) || !nzchar(as.character(eid))) return(FALSE)
+    st <- state()
+    idx <- match(as.character(eid)[[1]], st$edges$id)
+    if (is.na(idx)) return(FALSE)
+    rk <- if ("rel_kind" %in% names(st$edges)) {
+      as.character(st$edges$rel_kind[[idx]] %||% "linear")
+    } else {
+      "linear"
+    }
+    rel_kind_degree(rk) >= 3L
+  })
+  shiny::outputOptions(output, "eff_show_poly3", suspendWhenHidden = FALSE)
+
+  output$eff_preview_plot <- shiny::renderPlot({
+    eid <- input$eff_edge_id
+    if (is.null(eid) || !nzchar(as.character(eid))) {
+      return(expected_effect_preview_message("Select a link to preview."))
+    }
+    eid <- as.character(eid)[[1]]
+    # Live fields → raw for the focused edge; other drafts already raw
+    prior <- tryCatch(
+      read_effects_inputs_as_raw(eid),
+      error = function(e) {
+        drafts <- shiny::isolate(effects_drafts())
+        drafts[[eid]] %||% list(mean = 0, sd = 1, mean2 = 0, mean3 = 0)
+      }
+    )
+    expected_effect_preview_plot(
+      shiny::isolate(state()),
+      shiny::isolate(analysis_rv()),
+      eid,
+      prior = prior
+    )
+  })
+
+  apply_effects_drafts_to_state <- function() {
+    persist_effects_current_edge_to_drafts()
+    drafts <- shiny::isolate(effects_drafts())
+    st <- ensure_edge_to_port(state())
+    for (eid in names(drafts)) {
+      pr <- drafts[[eid]]
+      st <- set_edge_prior(
+        st, eid,
+        mean = pr$mean, sd = pr$sd,
+        mean2 = pr$mean2, sd2 = pr$sd2,
+        mean3 = pr$mean3, sd3 = pr$sd3
+      )
+    }
+    skip_graph_render(TRUE)
+    state(st)
+    invisible(st)
+  }
+
+  shiny::observeEvent(input$eff_apply, {
+    apply_effects_drafts_to_state()
+    if (isTRUE(shiny::isolate(effects_return_to_power()))) {
+      effects_return_to_power(FALSE)
+      smt_show_power_modal()
+    } else {
+      shiny::removeModal()
+    }
+  }, ignoreInit = TRUE)
+
+  shiny::observeEvent(input$eff_back_to_power, {
+    effects_return_to_power(FALSE)
+    smt_show_power_modal()
+  }, ignoreInit = TRUE)
 
   shiny::observeEvent(input$smt_node_moved, {
     mv <- input$smt_node_moved
@@ -2064,28 +2166,11 @@ smt_server <- function(input, output, session) {
     res_sim <- isTRUE(shiny::isolate(results_are_simulated()))
     show_fit <- !is.null(shiny::isolate(last_result())) &&
       identical(isTRUE(simulated), res_sim)
-    # Live Expected effect / Uncertainty from the link panel
     pr <- edge_prior(st, eid)
     prior_mean <- pr$mean
     prior_sd <- pr$sd
     prior_mean2 <- pr$mean2
     prior_mean3 <- pr$mean3
-    pm_in <- input$prior_mean_selected
-    ps_in <- input$prior_sd_selected
-    pm2_in <- input$prior_mean2_selected
-    pm3_in <- input$prior_mean3_selected
-    if (!is.null(pm_in) && length(pm_in) == 1L && is.finite(pm_in)) {
-      prior_mean <- as.numeric(pm_in)
-    }
-    if (!is.null(ps_in) && length(ps_in) == 1L && is.finite(ps_in) && ps_in > 0) {
-      prior_sd <- as.numeric(ps_in)
-    }
-    if (!is.null(pm2_in) && length(pm2_in) == 1L && is.finite(pm2_in)) {
-      prior_mean2 <- as.numeric(pm2_in)
-    }
-    if (!is.null(pm3_in) && length(pm3_in) == 1L && is.finite(pm3_in)) {
-      prior_mean3 <- as.numeric(pm3_in)
-    }
     points_mode <- normalize_edge_plot_points(input$edge_plot_points)
     res0 <- shiny::isolate(last_result())
     to_level <- if ("to_level" %in% names(st$edges)) st$edges$to_level[idx] else NA_character_
@@ -2348,8 +2433,6 @@ smt_server <- function(input, output, session) {
 
   shiny::observeEvent(input$run_analysis, {
     st <- ensure_edge_to_port(state())
-    # Flush expected-effect prior from the link panel before fitting / persisting
-    st <- merge_edge_priors_from_inputs(st)$state
     st <- flush_sim_params_from_inputs(st)
     dat <- analysis_rv()
     # Flush UI relationship kind onto the selected edge before fitting
@@ -2391,7 +2474,6 @@ smt_server <- function(input, output, session) {
     if (is.null(pending)) return()
     power_at_n_pending(NULL)
     st <- ensure_edge_to_port(state())
-    st <- merge_edge_priors_from_inputs(st)$state
     st <- flush_sim_params_from_inputs(st)
     st <- sync_sim_kinds_from_data(st, analysis_rv())
     st <- enable_repeated_measures_for_intra_sim(st)
@@ -2480,7 +2562,6 @@ smt_server <- function(input, output, session) {
       return()
     }
     st <- ensure_edge_to_port(state())
-    st <- merge_edge_priors_from_inputs(st)$state
     st <- flush_sim_params_from_inputs(st)
     st <- sync_sim_kinds_from_data(st, analysis_rv())
     sel <- input$graph_selected
@@ -2541,7 +2622,6 @@ smt_server <- function(input, output, session) {
       n_cap = as.integer(n_cap)
     ))
     st <- ensure_edge_to_port(state())
-    st <- merge_edge_priors_from_inputs(st)$state
     st <- flush_sim_params_from_inputs(st)
     st <- sync_sim_kinds_from_data(st, analysis_rv())
     sel <- input$graph_selected

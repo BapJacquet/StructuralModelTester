@@ -494,8 +494,10 @@ pretty_term_tex <- function(name, level = NULL, abbrev_map = NULL,
 format_est_se_tex <- function(est, se, digits = 2) {
   est_txt <- formatC(est, digits = digits, format = "f")
   if (!is.finite(se)) return(est_txt)
+  # Brace the nucleus: bare `0.10^{\pm…}` is fine in LaTeX, but empty
+  # `^{…}` (captions) and some MathJax builds choke on unbraced decimals.
   sprintf(
-    "%s^{\\pm %s}",
+    "{%s}^{\\pm %s}",
     est_txt,
     formatC(se, digits = digits, format = "f")
   )
@@ -1246,7 +1248,7 @@ equation_link_wrapper <- function(fit, yname) {
       brms_view_sigma(fit)
     }
     note <- paste(
-      "Posterior mean \\(\\pm\\) posterior SD. Slope priors are the Expected coefficients.",
+      "Posterior mean \u00b1 posterior SD. Slope priors are the Expected coefficients.",
       if (has_re) {
         "Group-level SDs / correlations are posterior means; \\(j\\) indexes the clustering factor."
       } else {
@@ -2168,18 +2170,20 @@ format_best_equations_html <- function(result, state = NULL) {
   if (is.null(result)) return(NULL)
   abbrev_map <- equation_abbrev_map(result, state)
   meas_html <- format_measurement_equations_html(result, state, abbrev_map)
+  # Captions stay plain HTML (unicode ±). Empty MathJax `\(^{…}\)` has no
+  # nucleus and renders as "[Math Processing Error]" in Shiny's MathJax.
   caption <- if (identical(result$sampler, "brms") ||
                    identical(result$pvalue_kind, "hdi_rope") ||
                    identical(result$pvalue_kind, "credible_interval") ||
                    identical(result$pvalue_kind, "posterior_tail")) {
     paste0(
       "<div class=\"smt-eq-caption\">Bayesian model ",
-      "(posterior mean\\(^{\\pm\\mathrm{SD}}\\); HDI + ROPE)</div>"
+      "(posterior mean \u00b1 SD; HDI + ROPE)</div>"
     )
   } else {
     paste0(
       "<div class=\"smt-eq-caption\">Best model ",
-      "(estimate\\(^{\\pm\\mathrm{SE}}\\))</div>"
+      "(estimate \u00b1 SE)</div>"
     )
   }
 

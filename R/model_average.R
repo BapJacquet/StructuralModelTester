@@ -550,7 +550,7 @@ format_averaged_equations_html <- function(result, state) {
     if (length(blocks)) {
       paste0(
         "<div class=\"smt-eq-caption\">Model-averaged (full; absent = 0) · ",
-        "estimate\\(^{\\pm\\mathrm{SE}}\\)</div>",
+        "estimate \u00b1 SE</div>",
         paste(blocks, collapse = ""),
         "<div class=\"smt-eq-note\">Full model averaging: coefficients are 0 in models that omit the predictor.</div>"
       )

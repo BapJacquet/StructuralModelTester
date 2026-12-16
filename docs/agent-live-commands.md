@@ -144,6 +144,6 @@ Only the session recorded in `.smt/owner.json` consumes the inbox. A new tab ste
 ## What not to do
 
 - Do not treat browser DevTools clicks as the primary control channel when `smt_cmd` works.
-- Do not assume Expected b UI fields update unless that edge is selected; **state** is updated regardless — confirm with `get_model`.
+- Expected effects are edited in the Expected effects modal (or via `set_edge_prior`); confirm with `get_model`.
 - Do not run parallel `smt_cmd` waiters against the same app; serialize commands.
 - Do not point `load_all` / install at a different clone than the running `run_app()` (diverging `.smt` paths).

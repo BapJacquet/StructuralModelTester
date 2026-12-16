@@ -18,7 +18,7 @@ Full protocol, paths, ownership rules, and action reference: **[docs/agent-live-
 2. Serialize commands (`wait = TRUE`); ~1 command per 400 ms on the app side.
 3. Keep a single browser owner tab; do not reconnect mid-batch.
 4. Expected effects: `set_edge_prior`; sim knobs: `set_node_sim`; kinds: `set_sim_var_kind`.
-5. Confirm model state with `get_model` (UI Expected-b fields update only when that edge is selected).
+5. Confirm model state with `get_model` (Expected effects live in model state; the Expected effects modal drafts apply on Apply).
 6. Shared root is `<pkg>/.smt` (pinned by `run_app()`). Timeouts ⇒ app down, no owner tab, or wrong root.
 
 ## Debug UI / reactive bugs
