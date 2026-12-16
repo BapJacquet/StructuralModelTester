@@ -255,7 +255,8 @@ results_ui_signature <- function(state) {
 
 edge_color <- function(edge, alpha = NULL) {
   if (!is.null(edge$status) && identical(edge$status, "excluded")) return("#B0B0B0")
-  if (identical(as.character(edge$type), "confirmatory")) {
+  etype <- as.character(edge$type)
+  if (identical(etype, "confirmatory")) {
     # Bayesian HDI+ROPE: mute when the null is not rejected. Link stays in the model.
     if (!is.null(edge$rope_decision) && length(edge$rope_decision)) {
       dec <- as.character(edge$rope_decision[[1]])
@@ -274,16 +275,26 @@ edge_color <- function(edge, alpha = NULL) {
       if (length(pv) && is.finite(pv[[1]]) && pv[[1]] > alpha) return("#B0B0B0")
     }
   }
-  if (identical(edge$type, "definitional")) return("#9B8FD4")
+  if (identical(etype, "null")) {
+    # Invert confirmatory mute: ROPE accept = supported (vivid); undecided = soft mute.
+    # p ≥ α stays vivid (undecided — NHST never affirms the null).
+    if (!is.null(edge$rope_decision) && length(edge$rope_decision)) {
+      dec <- as.character(edge$rope_decision[[1]])
+      if (identical(dec, "undecided")) return("#B0B0B0")
+      if (identical(dec, "accept")) return("#6B7C85")
+    }
+  }
+  if (identical(etype, "definitional")) return("#9B8FD4")
   est <- suppressWarnings(as.numeric(edge$estimate))
   if (length(est) && is.finite(est[[1]]) && !is.na(est[[1]])) {
     if (est[[1]] < 0) return("#C0392B")
     if (est[[1]] > 0) return("#1F7A4D")
   }
-  switch(edge$type,
+  switch(etype,
     fixed = "#3D3D3D",
     confirmatory = "#5B2C8B",
     exploratory = "#8E7CC3",
+    null = "#6B7C85",
     measurement = "#2E86AB",
     definitional = "#9B8FD4",
     "#666666"
@@ -300,7 +311,11 @@ edge_width <- function(edge) {
     edge$estimate
   }
   if (is.na(val)) {
-    return(switch(edge$type, fixed = 3, confirmatory = 2.5, exploratory = 2, measurement = 2, definitional = 1.5, 2))
+    return(switch(
+      edge$type,
+      fixed = 3, confirmatory = 2.5, exploratory = 2, null = 2,
+      measurement = 2, definitional = 1.5, 2
+    ))
   }
   # Standardized effects are typically in ~[-1, 1]; cap at 1 for mapping
   cap <- if (!is.null(edge$estimate_std) && !is.na(edge$estimate_std)) 1 else 1.5

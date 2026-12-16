@@ -51,17 +51,60 @@ path_fixed_formula <- function(fit) {
   fml
 }
 
-#' Column names of the fixed-effect model matrix (lm/glm/merMod/brms)
+#' Unwrap model.matrix() when packages return a list (e.g. ordinal::clm → `$X`)
+#' @keywords internal
+path_model_matrix_matrix <- function(fit) {
+  mm <- tryCatch(stats::model.matrix(fit), error = function(e) NULL)
+  if (is.null(mm)) return(NULL)
+  if (is.matrix(mm) || is.data.frame(mm)) return(as.matrix(mm))
+  if (is.list(mm)) {
+    if (!is.null(mm$X) && (is.matrix(mm$X) || is.data.frame(mm$X))) {
+      return(as.matrix(mm$X))
+    }
+    for (el in mm) {
+      if (is.matrix(el) || is.data.frame(el)) return(as.matrix(el))
+    }
+  }
+  NULL
+}
+
+#' Column names of the fixed-effect model matrix (lm/glm/merMod/brms/clm/glmmTMB)
 #' @keywords internal
 path_model_matrix_names <- function(fit) {
-  mm <- tryCatch(colnames(stats::model.matrix(fit)), error = function(e) character())
-  if (length(mm)) return(mm)
+  mm <- path_model_matrix_matrix(fit)
+  if (!is.null(mm)) {
+    cn <- colnames(mm)
+    if (length(cn)) return(cn)
+  }
   if (!inherits(fit, "brmsfit") || !is.data.frame(fit$data)) return(character())
   tryCatch({
     fml <- path_fixed_formula(fit)
     if (is.null(fml)) return(character())
     colnames(stats::model.matrix(fml, data = fit$data))
   }, error = function(e) character())
+}
+
+#' Whether emmeans / predict should use the response (mu) scale for this fit
+#' @keywords internal
+path_fit_use_response_scale <- function(fit, y_binary = FALSE) {
+  if (isTRUE(y_binary)) return(TRUE)
+  if (inherits(fit, "glm") || inherits(fit, "glmerMod")) return(TRUE)
+  if (inherits(fit, "glmmTMB")) {
+    fam <- tryCatch(stats::family(fit)$family, error = function(e) "")
+    fam <- as.character(fam %||% "")[[1]]
+    return(!identical(fam, "gaussian") && nzchar(fam))
+  }
+  if (inherits(fit, "brmsfit")) {
+    fl <- brms_view_family(fit)
+    fam <- as.character(fl$family %||% "")[[1]]
+    return(fam %in% c(
+      "bernoulli", "binomial", "Beta", "beta", "cumulative",
+      "poisson", "negbinomial"
+    ))
+  }
+  # Ordinal clm/clmm: latent/link emmeans does not match category scores; callers
+  # use ordinal_edge_curve() instead.
+  FALSE
 }
 
 #' Model frame, or the data stored on a brms fit
@@ -283,6 +326,250 @@ emmeans_summary_ci_bounds <- function(s, ycol) {
   list(lo = as.numeric(lo), hi = as.numeric(hi))
 }
 
+#' Level means for SMT treatment-dummy coding (omnibus / multi-level factors)
+#'
+#' Model matrix uses `Var__Level` columns rather than a factor named `Var`, so
+#' emmeans(`~ Var`) fails. For each plotted level, set that level's dummy to 1
+#' (base = all 0) and evaluate one prediction.
+#'
+#' @param levels Character factor levels in plot order (base first).
+#' @return data.frame with `x`, `x_lab`, `y`, `ymin`, `ymax`, or NULL.
+#' @keywords internal
+treatment_dummy_level_curve <- function(fit, focal, levels, hold_at = list()) {
+  if (is.null(fit) || is.null(focal) || !nzchar(as.character(focal))) {
+    return(NULL)
+  }
+  levels <- as.character(levels %||% character())
+  levels <- levels[nzchar(levels)]
+  if (length(levels) < 2L) return(NULL)
+  dummies <- focal_dummy_columns(fit, focal)
+  if (!length(dummies)) return(NULL)
+
+  sx <- sanitize_id(as.character(focal)[[1]])
+  # Map level label → dummy column (prefer Var__Level, then Var_Level)
+  col_for_level <- function(lev) {
+    candidates <- c(paste0(sx, "__", lev), paste0(sx, "_", lev))
+    hit <- candidates[candidates %in% dummies]
+    if (length(hit)) hit[[1]] else NA_character_
+  }
+  mapped <- vapply(levels[-1L], col_for_level, character(1))
+  if (!any(nzchar(mapped) & !is.na(mapped))) return(NULL)
+
+  rows <- vector("list", length(levels))
+  for (i in seq_along(levels)) {
+    at <- hold_at %||% list()
+    for (d in dummies) at[[d]] <- 0
+    if (i > 1L && !is.na(mapped[[i - 1L]]) && nzchar(mapped[[i - 1L]])) {
+      at[[mapped[[i - 1L]]]] <- 1
+    }
+    # Vary the first dummy so emmeans/ref_grid has a focal; then read the
+    # prediction at this pattern. Prefer ordinal / response helpers that accept
+    # hold_at for all dummies via a dedicated predict path.
+    cell <- treatment_dummy_predict_cell(fit, at)
+    if (is.null(cell)) return(NULL)
+    rows[[i]] <- data.frame(
+      x = i,
+      x_lab = levels[[i]],
+      y = cell$y,
+      ymin = cell$ymin,
+      ymax = cell$ymax,
+      stringsAsFactors = FALSE
+    )
+  }
+  out <- do.call(rbind, rows)
+  if (is.null(out) || !nrow(out)) return(NULL)
+  out$x <- factor(out$x_lab, levels = levels)
+  out
+}
+
+#' One prediction (+ CI when available) at a fully specified dummy `at` list
+#' @keywords internal
+treatment_dummy_predict_cell <- function(fit, at) {
+  at <- at %||% list()
+  foc <- names(at)[1]
+  if (is.null(foc) || !nzchar(foc)) return(NULL)
+  if (!requireNamespace("emmeans", quietly = TRUE)) return(NULL)
+
+  use_mean_class <- inherits(fit, c("clm", "clmm"))
+  use_response <- path_fit_use_response_scale(fit)
+  em <- tryCatch(
+    {
+      if (use_mean_class) {
+        emmeans::emmeans(
+          fit,
+          specs = stats::as.formula(paste("~", foc)),
+          at = at,
+          mode = "mean.class"
+        )
+      } else {
+        rg <- emmeans::ref_grid(fit, at = at)
+        emmeans::emmeans(rg, stats::as.formula(paste("~", foc)))
+      }
+    },
+    error = function(e) {
+      if (exists("smt_debug", mode = "function")) {
+        smt_debug("treatment_dummy_predict_cell failed: ", e$message)
+      }
+      NULL
+    }
+  )
+  if (is.null(em)) return(NULL)
+  s <- tryCatch(
+    {
+      if (use_mean_class) {
+        summary(em)
+      } else {
+        summary(em, type = if (use_response) "response" else "link")
+      }
+    },
+    error = function(e) tryCatch(summary(em), error = function(e2) NULL)
+  )
+  if (is.null(s) || !nrow(s)) return(NULL)
+  s <- as.data.frame(s)
+  ycol <- if ("mean.class" %in% names(s)) {
+    "mean.class"
+  } else if ("emmean" %in% names(s)) {
+    "emmean"
+  } else if ("response" %in% names(s)) {
+    "response"
+  } else if ("prob" %in% names(s)) {
+    "prob"
+  } else if ("rate" %in% names(s)) {
+    "rate"
+  } else if ("prediction" %in% names(s)) {
+    "prediction"
+  } else {
+    return(NULL)
+  }
+  # Prefer the row matching the requested at value when multiple rows appear
+  row_i <- 1L
+  if (foc %in% names(s) && foc %in% names(at)) {
+    want <- at[[foc]]
+    hit <- which(s[[foc]] == want)
+    if (length(hit)) row_i <- hit[[1]]
+  }
+  bounds <- emmeans_summary_ci_bounds(s, ycol)
+  list(
+    y = as.numeric(s[[ycol]][[row_i]]),
+    ymin = as.numeric(bounds$lo[[row_i]]),
+    ymax = as.numeric(bounds$hi[[row_i]])
+  )
+}
+
+#' Expected category score curve for ordinal::clm / clmm
+#'
+#' Uses emmeans `mode = "mean.class"` (Σ k · P(Y = k) with SE / CI). Latent-mode
+#' emmeans do not share the 1…K axis of observed Likert scores. Falls back to
+#' `predict(..., type = "prob")` without intervals when emmeans is unavailable.
+#'
+#' @return data.frame with `x`, `y`, `ymin`, `ymax`, `x_lab`, or NULL.
+#' @keywords internal
+ordinal_edge_curve <- function(fit, focal, hold_at = list(),
+                               x_grid = NULL, x_levels = NULL) {
+  if (is.null(fit) || is.null(focal) || !nzchar(as.character(focal))) {
+    return(NULL)
+  }
+  if (!inherits(fit, c("clm", "clmm"))) return(NULL)
+  focal <- as.character(focal)[[1]]
+
+  if (!is.null(x_levels) && length(x_levels)) {
+    xs <- x_levels
+  } else if (!is.null(x_grid) && length(x_grid)) {
+    xs <- as.numeric(x_grid)
+    xs <- xs[is.finite(xs)]
+  } else {
+    return(NULL)
+  }
+  if (!length(xs)) return(NULL)
+
+  at <- hold_at %||% list()
+  at[[focal]] <- xs
+
+  if (requireNamespace("emmeans", quietly = TRUE)) {
+    em <- tryCatch(
+      emmeans::emmeans(
+        fit,
+        specs = stats::as.formula(paste("~", focal)),
+        at = at,
+        mode = "mean.class"
+      ),
+      error = function(e) {
+        if (exists("smt_debug", mode = "function")) {
+          smt_debug("ordinal_edge_curve emmeans failed: ", e$message)
+        }
+        NULL
+      }
+    )
+    if (!is.null(em)) {
+      s <- tryCatch(
+        as.data.frame(summary(em)),
+        error = function(e) NULL
+      )
+      if (!is.null(s) && nrow(s)) {
+        ycol <- if ("mean.class" %in% names(s)) {
+          "mean.class"
+        } else if ("emmean" %in% names(s)) {
+          "emmean"
+        } else {
+          NA_character_
+        }
+        if (!is.na(ycol) && focal %in% names(s)) {
+          bounds <- emmeans_summary_ci_bounds(s, ycol)
+          x_raw <- s[[focal]]
+          x_num <- suppressWarnings(as.numeric(x_raw))
+          return(data.frame(
+            x = if (all(is.finite(x_num))) x_num else as.numeric(seq_along(x_raw)),
+            x_lab = as.character(x_raw),
+            y = as.numeric(s[[ycol]]),
+            ymin = as.numeric(bounds$lo),
+            ymax = as.numeric(bounds$hi),
+            stringsAsFactors = FALSE
+          ))
+        }
+      }
+    }
+  }
+
+  # Fallback: point expected category, no interval
+  mf <- path_model_frame(fit)
+  if (is.null(mf) || !nrow(mf) || !focal %in% names(mf)) return(NULL)
+  n <- length(xs)
+  nd <- mf[rep(1L, n), , drop = FALSE]
+  rownames(nd) <- NULL
+  for (nm in names(hold_at %||% list())) {
+    if (!nm %in% names(nd)) next
+    val <- hold_at[[nm]]
+    if (length(val) == 1L) nd[[nm]] <- val
+    else if (length(val) == n) nd[[nm]] <- val
+  }
+  nd[[focal]] <- xs
+  fml <- path_fixed_formula(fit)
+  if (!is.null(fml)) {
+    lhs <- tryCatch(fml[[2L]], error = function(e) NULL)
+    resp <- if (!is.null(lhs)) as.character(lhs)[[1]] else NA_character_
+    if (length(resp) == 1L && !is.na(resp) && nzchar(resp) && resp %in% names(nd)) {
+      nd[[resp]] <- NULL
+    }
+  }
+  pr <- tryCatch(
+    stats::predict(fit, newdata = nd, type = "prob"),
+    error = function(e) NULL
+  )
+  if (is.null(pr)) return(NULL)
+  if (is.list(pr) && !is.null(pr$fit)) pr <- pr$fit
+  pr <- as.matrix(pr)
+  if (!nrow(pr) || !ncol(pr) || nrow(pr) != n) return(NULL)
+  y <- as.numeric(pr %*% seq_len(ncol(pr)))
+  data.frame(
+    x = if (is.numeric(xs)) as.numeric(xs) else as.numeric(seq_along(xs)),
+    x_lab = as.character(xs),
+    y = y,
+    ymin = y,
+    ymax = y,
+    stringsAsFactors = FALSE
+  )
+}
+
 #' emmeans prediction curve / level means for a focal predictor
 #'
 #' @return data.frame with `x`, `y`, `ymin`, `ymax` (and optional `x_lab`), or NULL.
@@ -292,6 +579,14 @@ emmeans_edge_curve <- function(fit, focal, hold_at = list(),
   if (is.null(fit) || is.null(focal) || !nzchar(as.character(focal))) {
     return(NULL)
   }
+
+  # Ordinal models: expected category on the 1…K score axis
+  if (inherits(fit, c("clm", "clmm"))) {
+    return(ordinal_edge_curve(
+      fit, focal, hold_at = hold_at, x_grid = x_grid, x_levels = x_levels
+    ))
+  }
+
   if (!requireNamespace("emmeans", quietly = TRUE)) return(NULL)
 
   focal <- as.character(focal)
@@ -306,11 +601,7 @@ emmeans_edge_curve <- function(fit, focal, hold_at = list(),
     return(NULL)
   }
 
-  use_response <- inherits(fit, "glm") || inherits(fit, "glmerMod") ||
-    (inherits(fit, "brmsfit") && {
-      fl <- brms_view_family(fit)
-      identical(fl$family, "bernoulli") || identical(fl$family, "binomial")
-    })
+  use_response <- path_fit_use_response_scale(fit)
   em <- tryCatch(
     {
       rg <- emmeans::ref_grid(fit, at = at)
@@ -332,12 +623,18 @@ emmeans_edge_curve <- function(fit, focal, hold_at = list(),
   if (is.null(s) || !nrow(s)) return(NULL)
   s <- as.data.frame(s)
 
-  ycol <- if ("emmean" %in% names(s)) {
+  ycol <- if ("mean.class" %in% names(s)) {
+    "mean.class"
+  } else if ("emmean" %in% names(s)) {
     "emmean"
+  } else if ("response" %in% names(s)) {
+    "response"
   } else if ("prob" %in% names(s)) {
     "prob"
   } else if ("rate" %in% names(s)) {
     "rate"
+  } else if ("prediction" %in% names(s)) {
+    "prediction"
   } else {
     return(NULL)
   }
@@ -403,7 +700,10 @@ poly_edge_curve_data <- function(fit, focal, x_grid, y_binary = FALSE) {
     }
   }
 
-  use_response <- isTRUE(y_binary) || inherits(fit, "glm") || inherits(fit, "glmerMod")
+  use_response <- path_fit_use_response_scale(fit, y_binary = y_binary)
+  if (inherits(fit, c("clm", "clmm"))) {
+    return(ordinal_edge_curve(fit, focal, x_grid = x_grid))
+  }
   # brms::predict returns a summary matrix (Estimate / Est.Error / …), not
   # list(fit=, se.fit=). Prefer posterior_epred when available.
   if (inherits(fit, "brmsfit")) {

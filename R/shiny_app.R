@@ -474,12 +474,14 @@ smt_ui <- function() {
                       choiceNames = list(
                         "Fixed",
                         "Confirmatory",
+                        "Null",
                         "Exploratory",
                         "Measurement"
                       ),
                       choiceValues = list(
                         "fixed",
                         "confirmatory",
+                        "null",
                         "exploratory",
                         "measurement"
                       ),
@@ -4154,7 +4156,8 @@ smt_server <- function(input, output, session) {
         } else if (identical(y_kind, "categorical")) {
           fam_choices <- fam_choices[fam_choices %in% c("auto", "ordinal", "binomial")]
         } else if (identical(y_kind, "continuous")) {
-          fam_choices <- fam_choices[fam_choices %in% c("auto", "gaussian", "beta")]
+          # Ordinal allowed for Likert-style integers (coerced to ordered factor)
+          fam_choices <- fam_choices[fam_choices %in% c("auto", "gaussian", "beta", "ordinal")]
         }
         if (!y_fam %in% unname(fam_choices)) y_fam <- "auto"
         eq_html <- NULL

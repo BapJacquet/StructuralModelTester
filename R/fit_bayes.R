@@ -792,21 +792,36 @@ fit_bayes_model <- function(state, data, ci = 0.95, rope_k = 0.1,
   )
   if (mark_nonsig && nrow(state2$edges)) {
     for (i in seq_len(nrow(state2$edges))) {
-      if (state2$edges$type[i] != "exploratory") next
-      unsupported <- if ("rope_decision" %in% names(state2$edges)) {
-        !identical(as.character(state2$edges$rope_decision[i]), "reject") &&
-          !is.na(state2$edges$rope_decision[i])
+      etype <- state2$edges$type[i]
+      rope_dec <- if ("rope_decision" %in% names(state2$edges)) {
+        as.character(state2$edges$rope_decision[i])
       } else {
-        isTRUE(state2$edges$includes_zero[i])
+        NA_character_
       }
-      if (!unsupported) next
+      # Exploratory: exclude when HDI does not fully reject the ROPE (null not rejected)
+      # Null: exclude when ROPE rejects absence (effect present)
+      reject_null_claim <- FALSE
+      if (identical(etype, "exploratory")) {
+        reject_null_claim <- if (!is.na(rope_dec) && nzchar(rope_dec)) {
+          !identical(rope_dec, "reject")
+        } else {
+          isTRUE(state2$edges$includes_zero[i])
+        }
+      } else if (identical(etype, "null")) {
+        reject_null_claim <- identical(rope_dec, "reject") ||
+          (is.na(rope_dec) || !nzchar(rope_dec)) &&
+            isFALSE(state2$edges$includes_zero[i])
+      } else {
+        next
+      }
+      if (!reject_null_claim) next
       state2$edges$status[i] <- "excluded"
       est_val <- state2$edges$estimate[i]
       lo <- if ("ci_low" %in% names(state2$edges)) state2$edges$ci_low[i] else NA_real_
       hi <- if ("ci_high" %in% names(state2$edges)) state2$edges$ci_high[i] else NA_real_
       pd <- if ("pd" %in% names(state2$edges)) state2$edges$pd[i] else NA_real_
       lv <- if ("level" %in% names(state2$edges)) state2$edges$level[i] else NA_character_
-      prefix <- "E"
+      prefix <- type_short_label(etype)
       if (!is.na(lv) && nzchar(lv)) prefix <- paste0(prefix, "·", lv)
       pd_txt <- if (is.finite(pd)) sprintf(" pd=%.0f%%", 100 * pd) else ""
       state2$edges$label[i] <- if (is.finite(est_val) && is.finite(lo) && is.finite(hi)) {

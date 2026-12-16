@@ -96,13 +96,14 @@ smt_launch_browser_fallback <- function(url) {
 #'
 #' Opens the Structural Model Tester Shiny interface in the browser.
 #'
+#' @param data Optional data.frame (or tibble) to seed the Data tab. When
+#'   supplied, the welcome examples modal is skipped and the app starts with
+#'   this dataset already loaded (blank model). First argument so
+#'   `run_app(df)` works.
 #' @param launch.browser Logical; open in the system browser. When `TRUE`
 #'   (default), a soft-fail launcher is used so a missing default browser does
 #'   not abort startup — the app URL is always printed. Pass `FALSE` to skip
 #'   opening, or a function(url) for a custom opener.
-#' @param data Optional data.frame (or tibble) to seed the Data tab. When
-#'   supplied, the welcome examples modal is skipped and the app starts with
-#'   this dataset already loaded (blank model).
 #' @param debug Logical; if `TRUE`, echo `[smt-debug]` lines to the R console.
 #'   The gitignored `smt-debug.log` file is still written either way.
 #' @param ... Passed to [shiny::runApp()].
@@ -113,12 +114,13 @@ smt_launch_browser_fallback <- function(url) {
 #'
 #' # Prep in R, then open the app with that frame (no examples modal):
 #' dat <- subset(iris, Species != "setosa")
+#' StructuralModelTester::run_app(dat)
 #' StructuralModelTester::run_app(data = dat)
 #'
 #' # Verbose console tracing while developing UI/plots:
 #' StructuralModelTester::run_app(debug = TRUE)
 #' }
-run_app <- function(launch.browser = TRUE, data = NULL, debug = FALSE, ...) {
+run_app <- function(data = NULL, launch.browser = TRUE, debug = FALSE, ...) {
   requireNamespace("StructuralModelTester", quietly = TRUE)
   # Prefer the source-tree app when developing (pkgload::load_all). The installed
   # copy under system.file() can lag behind and serve stale JS/CSS that breaks
@@ -163,8 +165,20 @@ run_app <- function(launch.browser = TRUE, data = NULL, debug = FALSE, ...) {
     "Quit from the app (Quit) or stop this R console with Esc ",
     "(RStudio / Positron) or Ctrl+C (terminal)."
   )
-  # TRUE → soft-fail launcher (missing browser must not abort shiny::runApp)
-  lb <- if (isTRUE(launch.browser)) smt_launch_browser else launch.browser
+  # TRUE → soft-fail launcher (missing browser must not abort shiny::runApp).
+  # Guard length>1 values: shiny does `if (launch.browser)` and errors otherwise
+  # (e.g. old signature run_app(df) put a data.frame here).
+  lb <- if (isTRUE(launch.browser)) {
+    smt_launch_browser
+  } else if (isFALSE(launch.browser) || is.function(launch.browser)) {
+    launch.browser
+  } else {
+    stop(
+      "`launch.browser` must be TRUE, FALSE, or a function(url). ",
+      "To seed data, use run_app(df) or run_app(data = df).",
+      call. = FALSE
+    )
+  }
   shiny::runApp(app_dir, launch.browser = lb, ...)
 }
 

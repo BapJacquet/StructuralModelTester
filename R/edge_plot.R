@@ -614,8 +614,20 @@ edge_relationship_plot <- function(state, data, edge_id,
 
   x_kind <- classify_variable(df$x_raw)
   y_kind <- classify_variable(df$y_raw)
-  # Split categorical DV: plot one-vs-rest for the wired response level
-  if (identical(y_kind, "categorical")) {
+  y_family <- tryCatch(
+    resolve_outcome_family(state, data, to_id),
+    error = function(e) node_outcome_family(state, to_id)
+  )
+  # Ordinal DV (clm/clmm/brms cumulative): plot category scores 1…K, not
+  # one-vs-rest ports required for unordered multinomial splits.
+  if (identical(y_family, "ordinal")) {
+    df$y_raw <- tryCatch(
+      as.numeric(as_ordered_outcome(df$y_raw, yname = to_lab)),
+      error = function(e) as.numeric(df$y_raw)
+    )
+    y_kind <- "continuous"
+  } else if (identical(y_kind, "categorical")) {
+    # Split categorical DV: plot one-vs-rest for the wired response level
     if (is.na(to_level) || !nzchar(to_level)) {
       return(edge_plot_message(
         "Pick a response level",
@@ -823,14 +835,22 @@ edge_plot_continuous <- function(df, from_lab, to_lab, y_kind, title, subtitle,
     }
   }
 
-  prior_y <- if (!is.null(pts) && nrow(pts)) pts$y else df$y_plot
-  prior_x <- if (!is.null(pts) && nrow(pts)) pts$x else df$x_plot
-  prior_line <- edge_prior_line_data(
-    prior_x, prior_y, prior_mean, prior_sd = prior_sd,
-    prior_mean2 = prior_mean2, prior_mean3 = prior_mean3,
-    degree = rel_kind_degree(rel_kind),
-    intercept = prior_intercept
-  )
+  # Linear Expected-b band is on the plotted y scale. Skip it when the fit
+  # curve is a non-identity link response (beta / binomial / …) or ordinal
+  # mean-class — otherwise prior_sd ≈ 1 blows the axis to ±2 around unit data.
+  show_prior_band <- !path_fit_use_response_scale(fit, y_binary = y_binary) &&
+    !inherits(fit, c("clm", "clmm"))
+  prior_line <- NULL
+  if (isTRUE(show_prior_band)) {
+    prior_y <- if (!is.null(pts) && nrow(pts)) pts$y else df$y_plot
+    prior_x <- if (!is.null(pts) && nrow(pts)) pts$x else df$x_plot
+    prior_line <- edge_prior_line_data(
+      prior_x, prior_y, prior_mean, prior_sd = prior_sd,
+      prior_mean2 = prior_mean2, prior_mean3 = prior_mean3,
+      degree = rel_kind_degree(rel_kind),
+      intercept = prior_intercept
+    )
+  }
 
   # Base data for ggplot scale when points are hidden
   base_df <- if (!is.null(pts) && nrow(pts)) {
@@ -1180,6 +1200,12 @@ edge_plot_group <- function(df, to_lab, y_kind, x_label, subtitle,
           curve_df$x <- factor(curve_df$x_lab, levels = lev)
         }
       }
+    }
+    # Omnibus / multi-level: one row per level via treatment-dummy pattern
+    if (is.null(curve_df) && length(lev) >= 2L) {
+      curve_df <- treatment_dummy_level_curve(
+        fit, focal, lev, hold_at = hold_at
+      )
     }
   }
 
@@ -2122,7 +2148,17 @@ edge_interaction_plot <- function(state, data, ix_id, to_id, est, est_std, etype
 
   y_kind <- classify_variable(df$y)
   y_lab <- node_plot_label(state, to_id)
-  if (identical(y_kind, "categorical")) {
+  y_family <- tryCatch(
+    resolve_outcome_family(state, data, to_id),
+    error = function(e) node_outcome_family(state, to_id)
+  )
+  if (identical(y_family, "ordinal")) {
+    df$y <- tryCatch(
+      as.numeric(as_ordered_outcome(df$y, yname = y_lab)),
+      error = function(e) as.numeric(df$y)
+    )
+    y_kind <- "continuous"
+  } else if (identical(y_kind, "categorical")) {
     if (is.na(to_level) || !nzchar(to_level)) {
       return(edge_plot_message(
         "Pick a response level",

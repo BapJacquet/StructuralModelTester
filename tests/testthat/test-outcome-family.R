@@ -18,7 +18,7 @@ test_that("unit01 and unit01_open transforms use min/max", {
   )
 })
 
-test_that("resolve_outcome_family defaults ordered multi-level to ordinal", {
+test_that("resolve_outcome_family defaults ordered / omnibus multi-level to ordinal", {
   st <- StructuralModelTester:::empty_model_state()
   st <- StructuralModelTester:::add_node(st, "Y", observed_column = "Y")
   st <- StructuralModelTester:::add_node(st, "X", observed_column = "X")
@@ -30,13 +30,12 @@ test_that("resolve_outcome_family defaults ordered multi-level to ordinal", {
                levels = c("lo", "mid", "hi")),
     X = rnorm(6)
   )
+  # Default cat_mode is split → one-vs-rest binomial
   expect_equal(
     StructuralModelTester:::resolve_outcome_family(st, dat, st$nodes$id[[1]]),
     "binomial"
   )
-  st <- StructuralModelTester:::set_node_factor_coding(
-    st, st$nodes$id[[1]], ordered = TRUE, levels = c("lo", "mid", "hi")
-  )
+  st <- StructuralModelTester:::set_node_cat_mode(st, st$nodes$id[[1]], "omnibus")
   expect_equal(
     StructuralModelTester:::resolve_outcome_family(st, dat, st$nodes$id[[1]]),
     "ordinal"
@@ -45,12 +44,71 @@ test_that("resolve_outcome_family defaults ordered multi-level to ordinal", {
     StructuralModelTester:::dv_model_engine(st, dat, st$nodes$id[[1]]),
     "clm"
   )
+  st <- StructuralModelTester:::set_node_cat_mode(st, st$nodes$id[[1]], "split")
+  st <- StructuralModelTester:::set_node_factor_coding(
+    st, st$nodes$id[[1]], ordered = TRUE, levels = c("lo", "mid", "hi")
+  )
+  expect_equal(
+    StructuralModelTester:::resolve_outcome_family(st, dat, st$nodes$id[[1]]),
+    "ordinal"
+  )
   st <- StructuralModelTester:::set_node_outcome_family(st, st$nodes$id[[1]], "beta")
-  # Still categorical data → explicit beta preference is returned by resolve
   expect_equal(
     StructuralModelTester:::resolve_outcome_family(st, dat, st$nodes$id[[1]]),
     "beta"
   )
+})
+
+test_that("omnibus factor into beta + ordinal does not hit index errors", {
+  skip_if_not_installed("glmmTMB")
+  skip_if_not_installed("ordinal")
+  set.seed(4)
+  n <- 90L
+  induction <- factor(rep(c("negative", "neutre", "positive"), length.out = n))
+  x <- as.numeric(induction == "positive") - as.numeric(induction == "negative")
+  score <- pmin(pmax(rbeta(n, 8 + x, 3), 1e-3), 1 - 1e-3)
+  confiance <- as.integer(cut(0.6 * x + rnorm(n), breaks = 5))
+  dat <- data.frame(induction = induction, score = score, confiance = confiance)
+  st <- StructuralModelTester:::empty_model_state()
+  st <- StructuralModelTester:::add_node(st, "induction", observed_column = "induction")
+  st <- StructuralModelTester:::add_node(st, "score", observed_column = "score")
+  st <- StructuralModelTester:::add_node(st, "confiance_ordinal", observed_column = "confiance")
+  st <- StructuralModelTester:::set_node_cat_mode(st, "induction", "omnibus")
+  st <- StructuralModelTester:::set_node_outcome_family(st, "score", "beta")
+  st <- StructuralModelTester:::set_node_outcome_family(st, "confiance_ordinal", "ordinal")
+  st <- StructuralModelTester:::add_edge(st, "induction", "score", type = "confirmatory")
+  st <- StructuralModelTester:::add_edge(
+    st, "induction", "confiance_ordinal", type = "confirmatory"
+  )
+  res <- StructuralModelTester:::fit_pvalue_model(st, dat, mark_nonsig = FALSE)
+  expect_true(inherits(res$fit$score, "glmmTMB"))
+  expect_true(inherits(res$fit$confiance_ordinal, "clm"))
+  omni <- res$estimates[res$estimates$kind == "omnibus", , drop = FALSE]
+  expect_gte(nrow(omni), 1L)
+  expect_true(any(is.finite(omni$pvalue)))
+})
+
+test_that("numeric Likert with Outcome model = Ordinal fits clm", {
+  skip_if_not_installed("ordinal")
+  set.seed(3)
+  n <- 60L
+  x <- rnorm(n)
+  y <- as.integer(cut(0.9 * x + rnorm(n), breaks = 5))
+  st <- StructuralModelTester:::empty_model_state()
+  st <- StructuralModelTester:::add_node(st, "X", observed_column = "X")
+  st <- StructuralModelTester:::add_node(st, "confiance_ordinal", observed_column = "confiance_ordinal")
+  st <- StructuralModelTester:::add_edge(
+    st, st$nodes$id[[1]], st$nodes$id[[2]], type = "confirmatory"
+  )
+  st <- StructuralModelTester:::set_node_outcome_family(st, st$nodes$id[[2]], "ordinal")
+  dat <- data.frame(X = x, confiance_ordinal = y)
+  expect_equal(
+    StructuralModelTester:::dv_model_engine(st, dat, st$nodes$id[[2]]),
+    "clm"
+  )
+  res <- StructuralModelTester:::fit_pvalue_model(st, dat, mark_nonsig = FALSE)
+  expect_true(inherits(res$fit[[st$nodes$id[[2]]]], "clm"))
+  expect_match(res$syntax, "clm:")
 })
 
 test_that("beta family selects glmmTMB and fits on (0,1) data", {
@@ -113,4 +171,78 @@ test_that("ordinal DV fits with clm", {
   row <- res$estimates[res$estimates$rhs == "X" & res$estimates$kind == "effect", ]
   expect_equal(nrow(row), 1L)
   expect_true(is.finite(row$est[[1]]))
+})
+
+test_that("beta and clm link plots use response / category scale", {
+  skip_if_not_installed("emmeans")
+  skip_if_not_installed("glmmTMB")
+  skip_if_not_installed("ordinal")
+  set.seed(11)
+  n <- 80L
+  x <- rnorm(n)
+  mu <- 1 / (1 + exp(-(0.4 * x)))
+  y_beta <- pmin(pmax(rbeta(n, mu * 25, (1 - mu) * 25), 1e-4), 1 - 1e-4)
+  z <- 0.7 * x + rnorm(n)
+  y_ord <- cut(
+    z, breaks = c(-Inf, -0.4, 0.4, Inf),
+    labels = c("lo", "mid", "hi"), ordered_result = TRUE
+  )
+
+  # Beta (glmmTMB): emmeans curve on (0,1), not logit
+  st_b <- StructuralModelTester:::empty_model_state()
+  st_b <- StructuralModelTester:::add_node(st_b, "X", observed_column = "X")
+  st_b <- StructuralModelTester:::add_node(st_b, "Y", observed_column = "Y")
+  st_b <- StructuralModelTester:::add_edge(
+    st_b, st_b$nodes$id[[1]], st_b$nodes$id[[2]], type = "confirmatory"
+  )
+  st_b <- StructuralModelTester:::set_node_outcome_family(
+    st_b, st_b$nodes$id[[2]], "beta"
+  )
+  dat_b <- data.frame(X = x, Y = y_beta)
+  res_b <- StructuralModelTester:::fit_pvalue_model(st_b, dat_b, mark_nonsig = FALSE)
+  fit_b <- StructuralModelTester:::edge_fit_for_plot(res_b, st_b$nodes$id[[2]])
+  curve_b <- StructuralModelTester:::emmeans_edge_curve(
+    fit_b, "X", x_grid = seq(-1, 1, length.out = 9)
+  )
+  expect_false(is.null(curve_b))
+  expect_true(all(curve_b$y > 0 & curve_b$y < 1))
+  p_b <- StructuralModelTester:::edge_relationship_plot(
+    st_b, dat_b, st_b$edges$id[[1]], show_fit = TRUE, fit = fit_b
+  )
+  expect_s3_class(p_b, "ggplot")
+  expect_match(p_b$labels$title %||% "", "Marginal effect")
+
+  # Ordinal (clm): model.matrix names resolve; expected category on 1…K
+  st_o <- StructuralModelTester:::empty_model_state()
+  st_o <- StructuralModelTester:::add_node(st_o, "X", observed_column = "X")
+  st_o <- StructuralModelTester:::add_node(st_o, "Y", observed_column = "Y")
+  st_o <- StructuralModelTester:::add_edge(
+    st_o, st_o$nodes$id[[1]], st_o$nodes$id[[2]], type = "confirmatory"
+  )
+  st_o <- StructuralModelTester:::set_node_outcome_family(
+    st_o, st_o$nodes$id[[2]], "ordinal"
+  )
+  dat_o <- data.frame(X = x, Y = y_ord)
+  res_o <- StructuralModelTester:::fit_pvalue_model(st_o, dat_o, mark_nonsig = FALSE)
+  fit_o <- StructuralModelTester:::edge_fit_for_plot(res_o, st_o$nodes$id[[2]])
+  expect_true("X" %in% StructuralModelTester:::path_model_matrix_names(fit_o))
+  expect_true(length(
+    StructuralModelTester:::predictor_fit_columns(st_o, fit_o, st_o$nodes$id[[1]])
+  ) >= 1L)
+  curve_o <- StructuralModelTester:::emmeans_edge_curve(
+    fit_o, "X", x_grid = seq(-1, 1, length.out = 9)
+  )
+  expect_false(is.null(curve_o))
+  expect_true(all(curve_o$y >= 1 & curve_o$y <= 3))
+  # mean.class intervals should have positive width
+  expect_true(all(curve_o$ymax > curve_o$ymin))
+  p_o <- StructuralModelTester:::edge_relationship_plot(
+    st_o, dat_o, st_o$edges$id[[1]], show_fit = TRUE, fit = fit_o
+  )
+  expect_s3_class(p_o, "ggplot")
+  expect_match(p_o$labels$title %||% "", "Marginal effect")
+  # Prior ±1 band must not expand the axis off the 1…K / (0,1) scale
+  gb <- ggplot2::ggplot_build(p_o)
+  yr <- gb$layout$panel_params[[1]]$y.range
+  expect_true(yr[[1]] > 0 && yr[[2]] < 5)
 })

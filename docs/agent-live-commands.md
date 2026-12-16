@@ -102,14 +102,14 @@ All actions return a list with at least `id`, `ok`, `action`, and usually `messa
 | `add_latent` | `label` | |
 | `add_interaction` | — | Adds × node |
 | `remove_node` | `id` or `node` | id or label |
-| `add_edge` | `from`, `to`, optional `type`, `level`, `to_port`, `to_level` | `type`: fixed / confirmatory / exploratory / measurement |
+| `add_edge` | `from`, `to`, optional `type`, `level`, `to_port`, `to_level` | `type`: fixed / confirmatory / null / exploratory / measurement |
 | `remove_edge` | `id` | Edge id required |
 | `map_column` | `id`/`node`, `column` | Map data column onto node |
 | `set_sim_var_kind` | `id`/`node`, `kind`, optional `levels` | `continuous` / `binary` / categorical kinds; `levels` sets coding |
 | `set_outcome_family` | `id`/`node`, `family` | `auto` / `gaussian` / `beta` / `binomial` / `ordinal` |
 | `set_dv_transform` | `id`/`node`, `transform`, optional `min`, `max` | e.g. `unit01`, `unit01_open`; bounds for unit-interval maps |
 | `set_node_sim` | `id`/`node`, optional `mean`, `sd`, `intercept`, `resid_sd`, `min`, `max` | Only provided fields change |
-| `set_edge_prior` | `id` **or** `from`+`to`, `mean`, `sd`, optional `family`, optional `mean2`/`sd2`/`mean3`/`sd3` | Expected effect (linear + poly terms); default family `normal` |
+| `set_edge_prior` | `id` **or** `from`+`to`, `mean`, `sd`, optional `family`, optional `mean2`/`sd2`/`mean3`/`sd3` | Expected effect (linear + poly terms); default family `normal`. Null links force means to 0. |
 | `set_edge_rel_kind` | `id` **or** `from`+`to`, `rel_kind` | e.g. `linear` |
 | `clear_fit` | — | Drop fit / power results |
 | `simulate` | optional `n`, `seed` | Simulate from priors + fit |

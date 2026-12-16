@@ -280,6 +280,12 @@ set_edge_prior <- function(state, edge_id, mean = 0, sd = 1, family = "normal",
   idx <- match(edge_id, state$edges$id)
   if (is.na(idx)) return(state)
   if (!identical(family, "normal")) family <- "normal"
+  # Null links hypothesize absence of effect — Expected means stay at 0.
+  if (identical(as.character(state$edges$type[idx]), "null")) {
+    mean <- 0
+    mean2 <- 0
+    mean3 <- 0
+  }
   mean <- as.numeric(mean)
   sd <- as.numeric(sd)
   if (!is.finite(mean)) mean <- 0
@@ -310,12 +316,14 @@ set_edge_prior <- function(state, edge_id, mean = 0, sd = 1, family = "normal",
   state
 }
 
-#' Structural edges that carry expected-effect priors (excl. measurement / × wires)
+#' Structural edges that carry expected-effect priors (excl. measurement / × / null)
+#'
+#' Null links lock Expected b at 0 and are omitted from the Expected inspector.
 #' @keywords internal
 structural_prior_edges <- function(state) {
   state <- ensure_edge_to_port(state)
   if (!nrow(state$edges)) return(state$edges[0, , drop = FALSE])
-  hit <- !state$edges$type %in% c("measurement", "definitional")
+  hit <- !state$edges$type %in% c("measurement", "definitional", "null")
   if (any(hit)) {
     into_x <- vapply(
       state$edges$to[hit],
@@ -583,7 +591,7 @@ ensure_interaction_main_effects <- function(state, ix_id, dv_id = NULL) {
       }
       if (!length(hit_tl)) next
       link_type <- as.character(out_edges$type[hit_tl[1]])
-      if (!link_type %in% c("fixed", "confirmatory", "exploratory", "measurement")) {
+      if (!link_type %in% c("fixed", "confirmatory", "exploratory", "null", "measurement")) {
         link_type <- "confirmatory"
       }
       if (identical(link_type, "measurement")) link_type <- "confirmatory"
@@ -828,7 +836,7 @@ rbind_edges <- function(edges, new_row) {
 #'   (one-vs-rest). `NA` otherwise.
 #' @keywords internal
 add_edge <- function(state, from, to,
-                     type = c("fixed", "confirmatory", "exploratory", "measurement"),
+                     type = c("fixed", "confirmatory", "exploratory", "null", "measurement"),
                      level = NA_character_,
                      to_port = NA_character_,
                      to_level = NA_character_) {
@@ -978,6 +986,7 @@ type_short_label <- function(type) {
     fixed = "Fix",
     confirmatory = "C",
     exploratory = "E",
+    null = "N",
     measurement = "M",
     definitional = "\u00D7",
     type
@@ -1736,6 +1745,13 @@ set_node_outcome_family <- function(state, node_id, family = "auto") {
 }
 
 #' Resolve effective outcome family for a DV (auto → concrete)
+#'
+#' Auto rules:
+#' - binary → binomial
+#' - multi-level categorical + Ordered **or** omnibus cat_mode → ordinal (clm)
+#' - multi-level categorical + split → binomial one-vs-rest
+#' - continuous + Ordered flag → ordinal (Likert integers / declared order)
+#' - else gaussian
 #' @keywords internal
 resolve_outcome_family <- function(state, data, node_id) {
   state <- ensure_node_outcome_family_columns(state)
@@ -1747,24 +1763,38 @@ resolve_outcome_family <- function(state, data, node_id) {
   col <- state$nodes$observed_column[match(node_id, state$nodes$id)]
   mapped <- !is.na(col) && nzchar(as.character(col))
   kind <- NULL
+  x <- NULL
   if (mapped && !is.null(data) && col %in% names(data)) {
-    kind <- classify_variable(data[[col]])
+    x <- data[[col]]
+    kind <- classify_variable(x)
   } else if (!mapped) {
     kind <- node_sim_var_kind(state, node_id, data = NULL)
   } else if (!is.null(data)) {
     nm <- tryCatch(lavaan_var_name(state, node_id), error = function(e) NA_character_)
     if (!is.na(nm) && nzchar(nm) && nm %in% names(data)) {
-      kind <- classify_variable(data[[nm]])
+      x <- data[[nm]]
+      kind <- classify_variable(x)
     }
   }
   if (is.null(kind) || !kind %in% c("continuous", "categorical", "binary")) {
     kind <- node_sim_var_kind(state, node_id, data = NULL)
   }
+  meta <- node_factor_coding(state, node_id)
   if (identical(kind, "binary")) return("binomial")
   if (identical(kind, "categorical")) {
-    meta <- node_factor_coding(state, node_id)
-    if (isTRUE(meta$ordered)) return("ordinal")
-    return("binomial") # split one-vs-rest logistic when not ordered
+    # Omnibus multi-level DV = single ordinal equation (not an error)
+    if (isTRUE(meta$ordered) || identical(node_cat_mode(state, node_id), "omnibus")) {
+      return("ordinal")
+    }
+    return("binomial") # split one-vs-rest logistic
+  }
+  # Continuous (e.g. Likert 1–5) with Ordered declared → ordinal
+  if (identical(kind, "continuous") && isTRUE(meta$ordered)) {
+    return("ordinal")
+  }
+  # R ordered factor stored as integer-coded continuous edge case
+  if (!is.null(x) && is.ordered(x) && length(unique(stats::na.omit(x))) >= 3L) {
+    return("ordinal")
   }
   "gaussian"
 }

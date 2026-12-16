@@ -50,7 +50,7 @@ fit_aic_bic_search <- function(state, data, criterion = c("aic", "bic"), max_exp
   )
   free <- analyzable_edge_ids(
     state,
-    state$edges$id[state$edges$type %in% c("confirmatory", "exploratory")]
+    state$edges$id[state$edges$type %in% c("confirmatory", "exploratory", "null")]
   )
 
   if (!length(always) && !length(free)) {
@@ -413,9 +413,30 @@ apply_weight_labels_to_edges <- function(state, weight_sums) {
   state
 }
 
-#' Mark confirmatory/exploratory edges with Σw below a threshold as excluded
+#' AIC/BIC Σw decision for a null link (symmetric around 0.5 via T and 1−T)
 #'
-#' Fixed / measurement / definitional wires are never rejected by weight.
+#' With Min Σw = T, an effect path is kept when Σw ≥ T. A null path is supported
+#' when Σw ≤ 1−T (equally far from 0.5 the other way), rejected when Σw ≥ T,
+#' otherwise undecided. Prefer reject when bands overlap (T ≤ 0.5).
+#'
+#' @return `"supported"`, `"undecided"`, or `"rejected"`.
+#' @keywords internal
+null_edge_weight_decision <- function(weight_sum, min_weight) {
+  ws <- as.numeric(weight_sum %||% 0)[[1]]
+  t <- as.numeric(min_weight %||% 0)[[1]]
+  if (!is.finite(ws)) ws <- 0
+  if (!is.finite(t) || t <= 0) return("undecided")
+  if (t > 1) t <- 1
+  if (ws >= t) return("rejected")
+  if (ws <= (1 - t)) return("supported")
+  "undecided"
+}
+
+#' Mark confirmatory/exploratory/null edges by Σw threshold
+#'
+#' Confirmatory/exploratory: Σw < T → unsupported. Null: Σw ≥ T → rejected;
+#' Σw ≤ 1−T → supported; else undecided. Fixed / measurement / definitional
+#' wires are never rejected by weight.
 #' @keywords internal
 mark_edges_below_weight <- function(state, weight_sums, min_weight = 0,
                                     mark = TRUE) {
@@ -427,12 +448,18 @@ mark_edges_below_weight <- function(state, weight_sums, min_weight = 0,
 
   for (i in seq_len(nrow(state$edges))) {
     etype <- state$edges$type[[i]]
-    if (!etype %in% c("confirmatory", "exploratory")) next
+    if (!etype %in% c("confirmatory", "exploratory", "null")) next
     if (is_interaction_node(state, state$edges$to[[i]])) next
     eid <- state$edges$id[[i]]
     ws <- if (eid %in% names(weight_sums)) as.numeric(weight_sums[[eid]]) else 0
     if (!is.finite(ws)) ws <- 0
-    if (ws >= min_weight) next
+
+    if (identical(etype, "null")) {
+      dec <- null_edge_weight_decision(ws, min_weight)
+      if (!identical(dec, "rejected")) next
+    } else if (ws >= min_weight) {
+      next
+    }
 
     state$edges$status[i] <- "excluded"
     est_val <- state$edges$estimate[i]
@@ -440,9 +467,9 @@ mark_edges_below_weight <- function(state, weight_sums, min_weight = 0,
     lv <- if ("level" %in% names(state$edges)) state$edges$level[i] else NA_character_
     if (!is.na(lv) && nzchar(lv)) short <- paste0(short, "·", lv)
     state$edges$label[i] <- if (is.finite(est_val)) {
-      sprintf("%s %.2f Σw=%.2f ✕", short, est_val, ws)
+      sprintf("%s %.2f \u03A3w=%.2f \u2715", short, est_val, ws)
     } else {
-      sprintf("%s Σw=%.2f ✕", short, ws)
+      sprintf("%s \u03A3w=%.2f \u2715", short, ws)
     }
   }
   state

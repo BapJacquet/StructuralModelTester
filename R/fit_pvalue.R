@@ -52,22 +52,37 @@ fit_pvalue_model <- function(state, data, alpha = 0.05, mark_nonsig = TRUE,
   state2 <- adj$state
   fitted$estimates <- adj$estimates
   # Canvas mutes confirmatory links with p > α (gray); exploratory may also be excluded.
+  # Null links: p ≥ α = undecided (stay included); p < α = null rejected (excluded).
   state2$pvalue_alpha <- as.numeric(alpha)
 
   if (mark_nonsig && nrow(state2$edges)) {
     for (i in seq_len(nrow(state2$edges))) {
-      if (state2$edges$type[i] != "exploratory") next
+      etype <- state2$edges$type[i]
       pv <- state2$edges$pvalue[i]
-      if (!is.na(pv) && pv > alpha) {
-        state2$edges$status[i] <- "excluded"
-        est_val <- state2$edges$estimate[i]
-        lv <- if ("level" %in% names(state2$edges)) state2$edges$level[i] else NA_character_
-        prefix <- "E"
-        if (!is.na(lv) && nzchar(lv)) prefix <- paste0(prefix, "·", lv)
-        state2$edges$label[i] <- if (!is.na(est_val)) {
-          sprintf("%s %.2f ✕", prefix, est_val)
-        } else {
-          paste0(prefix, " ✕")
+      lv <- if ("level" %in% names(state2$edges)) state2$edges$level[i] else NA_character_
+      est_val <- state2$edges$estimate[i]
+      if (identical(etype, "exploratory")) {
+        if (!is.na(pv) && pv > alpha) {
+          state2$edges$status[i] <- "excluded"
+          prefix <- "E"
+          if (!is.na(lv) && nzchar(lv)) prefix <- paste0(prefix, "·", lv)
+          state2$edges$label[i] <- if (!is.na(est_val)) {
+            sprintf("%s %.2f \u2715", prefix, est_val)
+          } else {
+            paste0(prefix, " \u2715")
+          }
+        }
+      } else if (identical(etype, "null")) {
+        # Significant effect rejects the predicted absence
+        if (!is.na(pv) && is.finite(pv) && pv < alpha) {
+          state2$edges$status[i] <- "excluded"
+          prefix <- "N"
+          if (!is.na(lv) && nzchar(lv)) prefix <- paste0(prefix, "·", lv)
+          state2$edges$label[i] <- if (!is.na(est_val)) {
+            sprintf("%s %.2f \u2715", prefix, est_val)
+          } else {
+            paste0(prefix, " \u2715")
+          }
         }
       }
     }

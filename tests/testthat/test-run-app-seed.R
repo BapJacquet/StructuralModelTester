@@ -57,6 +57,14 @@ test_that("smt_debug console echo is gated by smt.debug.console", {
   )
 })
 
+test_that("run_app first argument is data (not launch.browser)", {
+  # Regression: run_app(df) used to bind the frame to launch.browser, and shiny
+  # then failed with `if (launch.browser)` length > 1.
+  fmls <- names(formals(StructuralModelTester::run_app))
+  expect_identical(fmls[[1]], "data")
+  expect_true("launch.browser" %in% fmls)
+})
+
 test_that("smt_launch_browser soft-fails when options(browser) is unset", {
   old_br <- getOption("browser")
   on.exit(options(browser = old_br), add = TRUE)

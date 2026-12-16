@@ -581,6 +581,12 @@ path_fixed_coefs <- function(fit) {
 #' Covariance of fixed effects, with brms intercept renamed to `(Intercept)`
 #' @keywords internal
 path_vcov <- function(fit) {
+  if (inherits(fit, "glmmTMB")) {
+    # vcov.glmmTMB is a list-like object; conditional fixed effects live in $cond
+    V <- tryCatch(as.matrix(stats::vcov(fit)$cond), error = function(e) NULL)
+    if (is.null(V) || !nrow(V)) return(NULL)
+    return(V)
+  }
   V <- tryCatch(as.matrix(stats::vcov(fit)), error = function(e) NULL)
   if (is.null(V) || !nrow(V)) return(NULL)
   if (inherits(fit, "brmsfit")) {
@@ -939,15 +945,20 @@ joint_wald_test <- function(fit, term_names) {
   if (!length(term_names)) return(empty)
   cf <- path_fixed_coefs(fit)
   V <- path_vcov(fit)
-  if (is.null(V)) return(empty)
-  idx <- match(term_names, names(cf))
-  keep <- !is.na(idx) & is.finite(cf[idx])
-  idx <- idx[keep]
-  if (!length(idx)) return(empty)
-  b <- cf[idx]
-  Vb <- V[idx, idx, drop = FALSE]
+  if (is.null(V) || !nrow(V)) return(empty)
+  # Match by coefficient *names* in both cf and V (clm vcov also has thresholds;
+  # positional indices from names(cf) would hit the wrong V rows).
+  nms <- as.character(term_names)
+  nms <- nms[nzchar(nms) & nms %in% names(cf) & nms %in% rownames(V)]
+  if (!length(nms)) return(empty)
+  b <- as.numeric(cf[nms])
+  keep <- is.finite(b)
+  nms <- nms[keep]
+  b <- b[keep]
+  if (!length(nms)) return(empty)
+  Vb <- V[nms, nms, drop = FALSE]
   W <- tryCatch(as.numeric(t(b) %*% solve(Vb, b)), error = function(e) NA_real_)
-  df <- as.numeric(length(idx))
+  df <- as.numeric(length(nms))
   pv <- if (is.finite(W)) stats::pchisq(W, df = df, lower.tail = FALSE) else NA_real_
   list(df = df, pvalue = pv, statistic = W)
 }
@@ -2010,30 +2021,23 @@ build_path_terms <- function(state, dat, preds, response_level = NA_character_) 
   y_bounds <- node_dv_transform_bounds(state, y_id)
   y_family <- resolve_outcome_family(state, dat, y_id)
 
-  if (identical(y_family, "ordinal") ||
-        (identical(y_kind, "categorical") && identical(y_family, "ordinal"))) {
+  if (identical(y_family, "ordinal")) {
     coding <- variable_coding_for_node(state, y_id, dat)
     levs <- coding$all_levels
-    if (!length(levs)) levs <- unique(as.character(dat[[yname]]))
-    levs <- levs[!is.na(levs) & nzchar(levs)]
-    if (length(levs) < 3L) {
-      stop(
-        "Ordinal outcome '", yname, "' needs at least 3 ordered levels.",
-        call. = FALSE
-      )
+    if (!length(levs) && length(coding$levels)) {
+      levs <- c(coding$base, coding$levels)
+      levs <- levs[!is.na(levs) & nzchar(as.character(levs))]
     }
-    local_dat[[yname]] <- factor(
-      as.character(dat[[yname]]),
-      levels = levs,
-      ordered = TRUE
+    local_dat[[yname]] <- as_ordered_outcome(
+      dat[[yname]], levels = levs, yname = yname
     )
     y_kind <- "ordinal"
   } else if (identical(y_kind, "categorical")) {
     if (is.null(response_level) || is.na(response_level) || !nzchar(response_level)) {
       stop(
-        "Dependent variable '", yname, "' is multi-level categorical. ",
-        "In split mode, wire predictors into a specific response level ",
-        "(one-vs-rest). Omnibus categorical DVs are not supported yet.",
+        "Dependent variable '", yname, "' is multi-level categorical in split mode. ",
+        "Wire predictors into a specific response level (one-vs-rest), ",
+        "or switch the node to omnibus / Ordered for a single ordinal (clm) model.",
         call. = FALSE
       )
     }
@@ -2334,6 +2338,53 @@ attach_slope_factors <- function(local_dat, dat, slope_terms) {
   local_dat
 }
 
+#' Coerce a DV column to an ordered factor for clm / cumulative
+#'
+#' Numeric Likert-style scores use sorted unique values as levels.
+#' Character / factor use `levels` when supplied, else observed order.
+#' @keywords internal
+as_ordered_outcome <- function(x, levels = NULL, yname = "y") {
+  levels <- as.character(levels %||% character())
+  levels <- levels[!is.na(levels) & nzchar(levels)]
+  if (is.numeric(x) && !is.factor(x)) {
+    u <- sort(unique(stats::na.omit(as.numeric(x))))
+    if (length(levels)) {
+      # Keep declared order when it covers the observed scores
+      lev_num <- suppressWarnings(as.numeric(levels))
+      if (all(is.finite(lev_num)) && all(u %in% lev_num)) {
+        u <- lev_num[lev_num %in% u]
+      }
+    }
+    if (length(u) < 3L) {
+      stop(
+        "Ordinal outcome '", yname, "' needs at least 3 distinct values ",
+        "(got ", length(u), ").",
+        call. = FALSE
+      )
+    }
+    return(factor(as.character(x), levels = as.character(u), ordered = TRUE))
+  }
+  ch <- as.character(x)
+  if (!length(levels)) {
+    if (is.factor(x)) {
+      levels <- levels(x)
+    } else {
+      levels <- unique(stats::na.omit(ch))
+    }
+  }
+  levels <- levels[!is.na(levels) & nzchar(levels)]
+  # Keep only levels that appear (plus preserve declared order)
+  levels <- c(levels[levels %in% unique(ch)], setdiff(unique(ch), levels))
+  levels <- levels[!is.na(levels) & nzchar(levels)]
+  if (length(levels) < 3L) {
+    stop(
+      "Ordinal outcome '", yname, "' needs at least 3 ordered levels.",
+      call. = FALSE
+    )
+  }
+  factor(ch, levels = levels, ordered = TRUE)
+}
+
 #' Assert beta outcomes lie in (0, 1)
 #' @keywords internal
 assert_beta_outcome <- function(y, yname = "y") {
@@ -2510,14 +2561,15 @@ collect_path_equation_jobs <- function(state, dat, edges, dv_ids = NULL) {
     y_family <- resolve_outcome_family(state, dat, dv)
 
     if (identical(y_family, "ordinal")) {
-      # Single ordinal equation — ignore split ports
+      # Single ordinal equation — ignore split ports / omnibus canvas mode
       resp_levels <- NA_character_
     } else if (identical(y_kind0, "categorical")) {
       if (!identical(node_cat_mode(state, dv), "split")) {
+        # Should have resolved to ordinal; keep a clear fallback message
         stop(
-          "Dependent variable '", yname, "' is categorical in omnibus mode. ",
-          "Switch the node to split and wire predictors into a response level ",
-          "(one-vs-rest), or mark the factor as Ordered for a clm/clmm model.",
+          "Dependent variable '", yname, "' is multi-level categorical. ",
+          "Use omnibus / Ordered for a clm model, or split with predictors ",
+          "on a response-level port (one-vs-rest).",
           call. = FALSE
         )
       }
@@ -2561,10 +2613,8 @@ collect_path_equation_jobs <- function(state, dat, edges, dv_ids = NULL) {
         if (identical(y_family, "ordinal")) {
           coding <- variable_coding_for_node(state, dv, dat)
           levs <- coding$all_levels
-          if (!length(levs)) levs <- unique(as.character(dat[[yname]]))
-          levs <- levs[!is.na(levs) & nzchar(levs)]
-          local_dat[[yname]] <- factor(
-            as.character(dat[[yname]]), levels = levs, ordered = TRUE
+          local_dat[[yname]] <- as_ordered_outcome(
+            dat[[yname]], levels = levs, yname = yname
           )
           y_kind <- "ordinal"
         } else if (identical(y_kind, "binary")) {

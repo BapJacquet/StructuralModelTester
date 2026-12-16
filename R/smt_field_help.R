@@ -257,15 +257,17 @@ smt_field_help_topics <- function() {
       title = "Outcome model",
       lead = paste(
         "Chooses the likelihood for this dependent variable. Auto picks from the",
-        "mapped column: continuous → Gaussian; binary → binomial logit; ordered",
-        "multi-level factors → ordinal (clm / clmm, or brms cumulative). Set Beta",
-        "explicitly for (0, 1) outcomes (glmmTMB or brms Beta)."
+        "mapped column: continuous → Gaussian; binary → binomial logit; multi-level",
+        "categorical in omnibus mode or with Ordered → ordinal (clm / clmm, or brms",
+        "cumulative); split categorical → one-vs-rest binomial. Set Beta explicitly",
+        "for (0, 1) outcomes (glmmTMB or brms Beta). Likert integers can use Outcome",
+        "model = Ordinal even when stored as numeric."
       ),
       options = list(
         list(
           label = "Auto",
-          summary = "Infer Gaussian, binomial, or ordinal from the data and Ordered flag.",
-          pros = c("Sensible default for most DVs."),
+          summary = "Infer Gaussian, binomial, or ordinal from the data, Ordered flag, and omnibus/split.",
+          pros = c("Omnibus multi-level DVs become a single clm model."),
           cons = c("Does not auto-select Beta for proportions — choose Beta explicitly.")
         ),
         list(
@@ -285,7 +287,7 @@ smt_field_help_topics <- function() {
         ),
         list(
           label = "Ordinal",
-          summary = "clm / clmm (ordinal package) or brms cumulative logit.",
+          summary = "clm / clmm (ordinal package) or brms cumulative logit; coerces numeric Likert to ordered levels.",
           pros = c("Respects ordered categories without one-vs-rest split."),
           cons = c("Coefficients are on the cumulative-logit scale.")
         )
@@ -400,18 +402,26 @@ smt_field_help_topics <- function() {
       title = "Minimum Σw to keep",
       lead = paste(
         "Σw is the sum of Akaike/BIC weights of models that include the link.",
-        "It is evidence that the link belongs somewhere in the model set — not a p-value."
+        "It is evidence that the link belongs somewhere in the model set — not a p-value.",
+        "For null links (predicted absence), support uses 1 − T instead: Σw ≤ 1−T",
+        "is as far below 0.5 as T is above it."
       ),
       options = list(
         list(
           label = "High (e.g. 0.95)",
-          summary = "Keep only links that appear in almost all plausible models.",
-          pros = c("Strict, stable structures."),
+          summary = paste(
+            "Effect paths: keep when Σw ≥ 0.95. Null paths: support when Σw ≤ 0.05;",
+            "reject when Σw ≥ 0.95; undecided in between."
+          ),
+          pros = c("Strict, stable structures.", "Symmetric bar for affirming absence."),
           cons = c("May discard weakly supported but real paths.")
         ),
         list(
           label = "Moderate (e.g. 0.50)",
-          summary = "Keep links with substantial cumulative weight.",
+          summary = paste(
+            "Effect paths: keep when Σw ≥ 0.50. Null paths: support when Σw ≤ 0.50",
+            "(middle band collapses)."
+          ),
           pros = c("More exploratory retention."),
           cons = c("Noisier canvas; more disputed links survive.")
         )
@@ -420,14 +430,15 @@ smt_field_help_topics <- function() {
     mark_low_weight = list(
       title = "Reject links with Σw below threshold",
       lead = paste(
-        "When enabled, confirmatory and exploratory links below Min Σw are dashed",
-        "and do not count as detected in power analysis."
+        "When enabled, confirmatory and exploratory links below Min Σw are dashed,",
+        "and null links with Σw ≥ Min Σw (effect often selected) are marked rejected.",
+        "Null links with Σw ≤ 1 − Min Σw stay supported."
       ),
       options = list(
         list(
           label = "On",
           summary = "Apply the Σw gate to the canvas and detection rules.",
-          pros = c("Consistent pruning rule across links."),
+          pros = c("Consistent pruning rule across links.", "Symmetric null vs effect bars."),
           cons = c("A confirmatory link can be marked unsupported if Σw is low.")
         ),
         list(
@@ -752,7 +763,8 @@ path_coefficients_column_help_catalog <- function() {
       details = c(
         "Each model’s weight is proportional to exp(−½ ΔIC); Σw adds those weights over models containing the edge.",
         "1 ≈ the link is in (almost) every plausible model; near 0 ≈ rarely selected.",
-        "Always-included fixed/measurement links are not the usual Σw story — focus on confirmatory/exploratory free paths.",
+        "Always-included fixed/measurement links are not the usual Σw story — focus on confirmatory/exploratory/null free paths.",
+        "Null links use the symmetric gate: supported when Σw ≤ 1 − Min Σw; rejected when Σw ≥ Min Σw.",
         "Shown for searched links in place of p (AIC/BIC Run).",
         "via M: joint Σw = sum of weights of models that include both constituent edges.",
         "total: Σw of models with the direct edge or any complete via chain.",

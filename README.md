@@ -8,7 +8,7 @@ Visual path / SEM workbench for R: draw the model, set expected effects as prior
 
 ## What it does
 
-- **Canvas model editor** — observed / latent / interaction (×) nodes; drag links that are *fixed*, *confirmatory*, *exploratory*, or *measurement*
+- **Canvas model editor** — observed / latent / interaction (×) nodes; drag links that are *fixed*, *confirmatory*, *null* (predicted absence), *exploratory*, or *measurement*
 - **Three inference frameworks** — classical **p-values** (optional exploratory marking + confirmatory multiplicity correction); **AIC/BIC search** with optional full model averaging and **Σw** link rejection; **Bayesian (brms)** with HDI, pd, ROPE, log BF₁₀, and MCMC / PPC diagnostics
 - **Simulation from expected `b`** — unstandardized slopes (also used as normal priors under Bayesian); treatment contrasts for factors; Inter / Intra allocation with probability or exact level counts
 - **Conditional / marginal & mediation plots** — inspect a link with prior band and fit overlay; path tables include via / total effects when mediators are present
@@ -81,7 +81,7 @@ library(StructuralModelTester)
 run_app()
 
 # Seed the Data tab (skips the examples modal):
-# run_app(data = my_data)
+# run_app(my_data)
 
 # Echo [smt-debug] lines to the console while developing:
 # run_app(debug = TRUE)
@@ -153,7 +153,7 @@ Each node is one canvas object. Important fields:
 | Field | Notes |
 |-------|--------|
 | `id`, `from`, `to` | Edge id; node ids |
-| `type` | `fixed`, `confirmatory`, `exploratory`, `measurement`, or `definitional` (× input wire) |
+| `type` | `fixed`, `confirmatory`, `null`, `exploratory`, `measurement`, or `definitional` (× input wire) |
 | `level` | Non-base category on a split factor (structural or definitional) |
 | `to_port` | On × nodes: `a` or `b` |
 | `to_level` | Response category when targeting a split categorical DV |
