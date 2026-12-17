@@ -242,12 +242,6 @@ html, body {
   color: #fff !important;
 }
 
-.smt-btn-block {
-  display: block;
-  width: 100%;
-  margin-bottom: 6px;
-}
-
 .smt-btn-row {
   display: flex;
   flex-wrap: nowrap;
@@ -828,25 +822,6 @@ body.smt-resizing * {
   border-color: #fcd34d;
 }
 
-.smt-power-at-n-summary {
-  margin: 0 0 12px;
-  padding: 8px 10px;
-  border: 1px solid var(--smt-border);
-  border-radius: 4px;
-  background: #fafafa;
-  font-size: 12.5px;
-  line-height: 1.4;
-}
-
-.smt-power-at-n-summary-head {
-  margin: 0 0 4px;
-}
-
-.smt-power-at-n-metrics {
-  color: var(--smt-text);
-  font-weight: 500;
-}
-
 .smt-power-at-n-modal .smt-power-modal-lead {
   margin-bottom: 0;
 }
@@ -984,15 +959,6 @@ body.smt-resizing * {
 
 .smt-cfa-inspector {
   margin-top: 4px;
-}
-
-.smt-cfa-title {
-  font-size: 12px;
-  font-weight: 700;
-  letter-spacing: 0.03em;
-  text-transform: uppercase;
-  color: var(--smt-text);
-  margin: 0 0 8px;
 }
 
 .smt-cfa-subtitle {
@@ -1537,94 +1503,6 @@ body.smt-resizing-v * {
   pointer-events: none !important;
 }
 
-.smt-edge-prior-inline {
-  display: flex;
-  flex-wrap: nowrap;
-  align-items: center;
-  gap: 4px;
-  margin-left: 0;
-  flex: 0 1 auto;
-  min-width: 0;
-}
-
-.smt-edge-prior-inline .smt-prior-row-lab {
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--smt-muted);
-  margin-right: 2px;
-  white-space: nowrap;
-}
-
-.smt-edge-prior-inline > .smt-prior-term {
-  display: none;
-  align-items: center;
-  gap: 2px;
-  padding: 1px 4px;
-  border: 1px solid var(--smt-border);
-  border-radius: 4px;
-  background: var(--smt-surface);
-  white-space: nowrap;
-}
-
-/* data-rel set by smt-panels.js from edge_rel_kind */
-.smt-edge-prior-inline > .smt-prior-term[data-deg="1"],
-.smt-edge-prior-inline[data-rel="quadratic"] > .smt-prior-term[data-deg="2"],
-.smt-edge-prior-inline[data-rel="cubic"] > .smt-prior-term[data-deg="2"],
-.smt-edge-prior-inline[data-rel="cubic"] > .smt-prior-term[data-deg="3"] {
-  display: inline-flex;
-}
-
-.smt-edge-prior-inline .smt-prior-term-lab {
-  font-size: 11px;
-  font-weight: 700;
-  color: var(--smt-text);
-  min-width: 1.1em;
-  text-align: right;
-  font-variant-numeric: tabular-nums;
-}
-
-.smt-edge-prior-inline .smt-prior-pm {
-  font-size: 11px;
-  color: var(--smt-muted);
-  padding: 0;
-}
-
-.smt-edge-prior-inline .shiny-input-container {
-  margin-bottom: 0;
-  width: auto !important;
-  max-width: 54px;
-}
-
-.smt-edge-prior-inline label.control-label {
-  display: none;
-}
-
-.smt-edge-prior-inline input {
-  height: 24px !important;
-  min-height: 24px !important;
-  width: 100% !important;
-  max-width: 54px;
-  font-size: 11px;
-  padding: 1px 3px !important;
-}
-
-.smt-edge-link-controls {
-  flex: 0 0 auto;
-  display: flex;
-  align-items: center;
-}
-
-.smt-edge-link-controls .checkbox {
-  margin: 0;
-  font-size: 12px;
-  white-space: nowrap;
-}
-
-.smt-edge-link-controls .checkbox label {
-  font-weight: 500;
-  color: var(--smt-muted);
-}
-
 .smt-edge-plot-body {
   flex: 1 1 auto;
   min-height: 0;
@@ -1859,10 +1737,6 @@ body.smt-resizing-v * {
   border-color: #d4a373;
 }
 
-.smt-node-sub-unmapped {
-  color: #b45309;
-}
-
 .smt-node-sub {
   display: block;
   margin-top: 2px;
@@ -2075,14 +1949,6 @@ body.smt-resizing-v * {
   right: -7px;
   top: 50%;
   margin-top: -6px;
-}
-
-/* Hide vis.js manipulation toolbar — we use Draw links / Move nodes instead */
-.vis-manipulation,
-.vis-edit-mode,
-.vis-close,
-.vis-network-tooltip.vis-manipulation {
-  display: none !important;
 }
 
 /* Hide shiny's default fileInput filename clutter a bit */

@@ -19,7 +19,7 @@
       "sim_mean": 0,
       "sim_sd": 1,
       "sim_intercept": 0,
-      "sim_resid_sd": 1,
+      "sim_outcome_sd": 1,
       "sim_var_kind": "categorical",
       "sim_design_mode": "inter",
       "sim_alloc_mode": "probability"
@@ -40,7 +40,7 @@
       "sim_mean": 0,
       "sim_sd": 1,
       "sim_intercept": 17.3,
-      "sim_resid_sd": 1,
+      "sim_outcome_sd": 1,
       "sim_var_kind": "continuous",
       "sim_design_mode": "inter",
       "sim_alloc_mode": "probability"

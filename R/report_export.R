@@ -277,7 +277,7 @@ format_power_recommend_text <- function(pw) {
   )
 }
 
-#' Extra power detail paragraphs (edge rates + DV residuals)
+#' Extra power detail paragraphs (edge rates + DV outcome SD)
 #' @keywords internal
 format_power_details_latex <- function(pw) {
   chunks <- character()
@@ -309,7 +309,7 @@ format_power_details_latex <- function(pw) {
       paste(lines, collapse = "; ")
     ))
   }
-  df <- pw$dv_residuals %||% NULL
+  df <- pw$dv_outcome_sds %||% NULL
   if (!is.null(df) && is.data.frame(df) && nrow(df)) {
     lines <- vapply(seq_len(nrow(df)), function(i) {
       lab <- df$label[[i]]
@@ -317,20 +317,20 @@ format_power_details_latex <- function(pw) {
         lab <- as.character(df$id[[i]])
       }
       kind <- as.character(df$kind[[i]] %||% "continuous")
-      sd_val <- as.numeric(df$resid_sd[[i]])
+      sd_val <- as.numeric(df$outcome_sd[[i]])
       if (identical(kind, "binary")) {
-        sd_txt <- "SD($\\varepsilon$) unused (logistic)"
+        sd_txt <- "Outcome SD unused (logistic)"
       } else if (identical(kind, "categorical")) {
-        sd_txt <- "SD($\\varepsilon$) unused (categorical)"
+        sd_txt <- "Outcome SD unused (categorical)"
       } else if (is.finite(sd_val)) {
-        sd_txt <- sprintf("SD($\\varepsilon$) = %.2f", sd_val)
+        sd_txt <- sprintf("Outcome SD = %.2f", sd_val)
       } else {
-        sd_txt <- "SD($\\varepsilon$) unset"
+        sd_txt <- "Outcome SD unset"
       }
       sprintf("%s: %s", latex_escape_text(lab), sd_txt)
     }, character(1))
     chunks <- c(chunks, sprintf(
-      "\\paragraph*{DV residual SD.}\n%s\n",
+      "\\paragraph*{DV outcome SD.}\n%s\n",
       paste(lines, collapse = "; ")
     ))
   }

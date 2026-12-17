@@ -157,7 +157,8 @@ smt_ui <- function() {
             shiny::conditionalPanel(
               condition = "input.inference_mode == 'pvalue'",
               shiny::numericInput(
-                "alpha", "α for exploratory marking",
+                "alpha",
+                label = smt_label_with_help("α (p-value threshold)", "alpha"),
                 value = 0.05, min = 0.001, max = 0.2, step = 0.01
               )
             ),
@@ -166,7 +167,7 @@ smt_ui <- function() {
               shiny::checkboxInput(
                 "mark_nonsig",
                 label = smt_label_with_help(
-                  "Mark unsupported exploratory links",
+                  "Mark unsupported exploratory / null links",
                   "mark_nonsig"
                 ),
                 value = TRUE
@@ -335,7 +336,7 @@ smt_ui <- function() {
                 "run_simulation",
                 "Simulate",
                 class = "smt-btn smt-btn-secondary",
-                title = "Draw one sample from the generative model (expected effects, residual SD)."
+                title = "Draw one sample from the generative model (expected effects, outcome SD)."
               ),
               shiny::actionButton(
                 "open_power_modal",
@@ -724,7 +725,7 @@ smt_server <- function(input, output, session) {
       n_cap = ps$n_cap %||% 1000L,
       sim_n = as.integer(sim_n),
       targets_ui = smt_power_targets_ui(st),
-      dv_resid_ui = smt_power_dv_resid_ui(state = st)
+      dv_outcome_sd_ui = smt_power_dv_outcome_sd_ui(state = st)
     ))
     session$onFlushed(function() {
       session$sendCustomMessage("smt_resize_plots", list())
@@ -1246,9 +1247,9 @@ smt_server <- function(input, output, session) {
       if (!is.null(icept) && length(icept) == 1L && is.finite(icept)) {
         st <- set_node_sim_intercept(st, dv, intercept = icept)
       }
-      r <- input$sim_resid_sd
+      r <- input$sim_outcome_sd
       if (!is.null(r) && length(r) == 1L && is.finite(r) && r > 0) {
-        st <- set_node_sim_resid_sd(st, dv, resid_sd = r)
+        st <- set_node_sim_outcome_sd(st, dv, outcome_sd = r)
       }
       lo <- input$sim_dv_min
       hi <- input$sim_dv_max
@@ -1589,7 +1590,7 @@ smt_server <- function(input, output, session) {
       "sim_exog_sd",
       "sim_exog_min",
       "sim_exog_max",
-      "sim_resid_sd",
+      "sim_outcome_sd",
       "sim_dv_intercept",
       "sim_dv_min",
       "sim_dv_max",
@@ -1650,14 +1651,15 @@ smt_server <- function(input, output, session) {
   seed_effects_drafts <- function(st) {
     pe <- structural_prior_edges(st)
     drafts <- lapply(pe$id, function(eid) {
-      pr <- edge_prior(st, eid)
+      pr <- edge_prior_entered(st, eid)
       list(
         mean = as.numeric(pr$mean %||% 0),
         sd = as.numeric(pr$sd %||% 1),
         mean2 = as.numeric(pr$mean2 %||% 0),
         sd2 = as.numeric(pr$sd2 %||% 1),
         mean3 = as.numeric(pr$mean3 %||% 0),
-        sd3 = as.numeric(pr$sd3 %||% 1)
+        sd3 = as.numeric(pr$sd3 %||% 1),
+        scale = normalize_prior_scale(pr$scale)
       )
     })
     names(drafts) <- pe$id
@@ -1665,45 +1667,29 @@ smt_server <- function(input, output, session) {
     invisible(drafts)
   }
 
-  effects_display_values <- function(raw, scale, sx, sy) {
-    if (identical(scale, "std")) {
-      list(
-        mean = raw_b_to_std_beta(raw$mean, sx, sy),
-        sd = raw_b_to_std_beta(raw$sd, sx, sy),
-        mean2 = raw_b_to_std_beta(raw$mean2, sx, sy),
-        sd2 = raw_b_to_std_beta(raw$sd2, sx, sy),
-        mean3 = raw_b_to_std_beta(raw$mean3, sx, sy),
-        sd3 = raw_b_to_std_beta(raw$sd3, sx, sy)
-      )
-    } else {
-      raw
-    }
-  }
-
-  sync_effects_inputs_from_draft <- function(eid) {
-    st <- shiny::isolate(state())
-    dat <- shiny::isolate(analysis_rv())
+  sync_effects_inputs_from_draft <- function(eid, update_scale_radio = TRUE) {
     drafts <- shiny::isolate(effects_drafts())
-    raw <- drafts[[eid]]
-    if (is.null(raw)) {
-      raw <- list(mean = 0, sd = 1, mean2 = 0, sd2 = 1, mean3 = 0, sd3 = 1)
+    draft <- drafts[[eid]]
+    if (is.null(draft)) {
+      draft <- list(
+        mean = 0, sd = 1, mean2 = 0, sd2 = 1, mean3 = 0, sd3 = 1, scale = "raw"
+      )
     }
-    sc <- expected_effect_scales(st, dat, eid)
-    scale <- shiny::isolate(effects_scale_rv())
-    disp <- effects_display_values(raw, scale, sc$sx, sc$sy)
-    shiny::updateNumericInput(session, "eff_mean", value = disp$mean)
-    shiny::updateNumericInput(session, "eff_sd", value = max(disp$sd, 0.01))
-    shiny::updateNumericInput(session, "eff_mean2", value = disp$mean2)
-    shiny::updateNumericInput(session, "eff_sd2", value = max(disp$sd2, 0.01))
-    shiny::updateNumericInput(session, "eff_mean3", value = disp$mean3)
-    shiny::updateNumericInput(session, "eff_sd3", value = max(disp$sd3, 0.01))
+    scale <- normalize_prior_scale(draft$scale %||% "raw")
+    effects_scale_rv(scale)
+    if (isTRUE(update_scale_radio)) {
+      shiny::updateRadioButtons(session, "eff_scale", selected = scale)
+    }
+    shiny::updateNumericInput(session, "eff_mean", value = draft$mean)
+    shiny::updateNumericInput(session, "eff_sd", value = max(draft$sd, 0.01))
+    shiny::updateNumericInput(session, "eff_mean2", value = draft$mean2)
+    shiny::updateNumericInput(session, "eff_sd2", value = max(draft$sd2, 0.01))
+    shiny::updateNumericInput(session, "eff_mean3", value = draft$mean3)
+    shiny::updateNumericInput(session, "eff_sd3", value = max(draft$sd3, 0.01))
   }
 
-  read_effects_inputs_as_raw <- function(eid) {
-    st <- shiny::isolate(state())
-    dat <- shiny::isolate(analysis_rv())
-    sc <- expected_effect_scales(st, dat, eid)
-    scale <- shiny::isolate(effects_scale_rv())
+  read_effects_inputs_entered <- function() {
+    scale <- normalize_prior_scale(shiny::isolate(effects_scale_rv()))
     m <- as.numeric(input$eff_mean %||% 0)
     s <- as.numeric(input$eff_sd %||% 1)
     m2 <- as.numeric(input$eff_mean2 %||% 0)
@@ -1716,18 +1702,22 @@ smt_server <- function(input, output, session) {
     if (!is.finite(s2) || s2 <= 0) s2 <- 1
     if (!is.finite(m3)) m3 <- 0
     if (!is.finite(s3) || s3 <= 0) s3 <- 1
-    if (identical(scale, "std")) {
-      list(
-        mean = std_beta_to_raw_b(m, sc$sx, sc$sy),
-        sd = max(std_beta_to_raw_b(s, sc$sx, sc$sy), 0.01),
-        mean2 = std_beta_to_raw_b(m2, sc$sx, sc$sy),
-        sd2 = max(std_beta_to_raw_b(s2, sc$sx, sc$sy), 0.01),
-        mean3 = std_beta_to_raw_b(m3, sc$sx, sc$sy),
-        sd3 = max(std_beta_to_raw_b(s3, sc$sx, sc$sy), 0.01)
-      )
-    } else {
-      list(mean = m, sd = s, mean2 = m2, sd2 = s2, mean3 = m3, sd3 = s3)
-    }
+    list(
+      mean = m, sd = s, mean2 = m2, sd2 = s2, mean3 = m3, sd3 = s3,
+      scale = scale
+    )
+  }
+
+  draft_as_raw_prior <- function(draft, eid) {
+    st <- shiny::isolate(state())
+    dat <- shiny::isolate(analysis_rv())
+    sc <- expected_effect_scales(st, dat, eid)
+    convert_prior_scale_values(
+      draft,
+      from_scale = draft$scale %||% "raw",
+      to_scale = "raw",
+      sx = sc$sx, sy = sc$sy
+    )
   }
 
   persist_effects_current_edge_to_drafts <- function() {
@@ -1735,7 +1725,7 @@ smt_server <- function(input, output, session) {
     if (is.null(eid) || !nzchar(eid)) return(invisible(NULL))
     if (is.null(input$eff_mean)) return(invisible(NULL))
     drafts <- shiny::isolate(effects_drafts())
-    drafts[[eid]] <- read_effects_inputs_as_raw(eid)
+    drafts[[eid]] <- read_effects_inputs_entered()
     effects_drafts(drafts)
     invisible(NULL)
   }
@@ -1752,18 +1742,23 @@ smt_server <- function(input, output, session) {
     choices <- expected_effects_edge_choices(st, ids)
     seed_effects_drafts(st)
     effects_return_to_power(isTRUE(return_to_power))
-    effects_scale_rv("raw")
     sel <- if (length(ids)) ids[[1]] else NULL
+    init_scale <- if (!is.null(sel)) {
+      normalize_prior_scale(edge_prior_entered(st, sel)$scale)
+    } else {
+      "raw"
+    }
+    effects_scale_rv(init_scale)
     effects_last_edge_id(sel)
     shiny::showModal(smt_expected_effects_modal(
       edge_choices = choices,
       selected_id = sel,
-      scale = "raw",
+      scale = init_scale,
       return_to_power = return_to_power
     ))
     if (!is.null(sel)) {
       session$onFlushed(function() {
-        sync_effects_inputs_from_draft(sel)
+        sync_effects_inputs_from_draft(sel, update_scale_radio = FALSE)
         session$sendCustomMessage("smt_resize_plots", list())
       }, once = TRUE)
     }
@@ -1795,18 +1790,37 @@ smt_server <- function(input, output, session) {
       persist_effects_current_edge_to_drafts()
     }
     effects_last_edge_id(new_eid)
-    sync_effects_inputs_from_draft(new_eid)
+    sync_effects_inputs_from_draft(new_eid, update_scale_radio = TRUE)
   }, ignoreInit = TRUE)
 
   shiny::observeEvent(input$eff_scale, {
-    new_scale <- as.character(input$eff_scale %||% "raw")[[1]]
-    if (!new_scale %in% c("raw", "std")) new_scale <- "raw"
+    new_scale <- normalize_prior_scale(input$eff_scale %||% "raw")
     old_scale <- shiny::isolate(effects_scale_rv())
     if (identical(old_scale, new_scale)) return()
-    persist_effects_current_edge_to_drafts()
-    effects_scale_rv(new_scale)
     eid <- shiny::isolate(effects_last_edge_id())
-    if (!is.null(eid) && nzchar(eid)) sync_effects_inputs_from_draft(eid)
+    if (is.null(eid) || !nzchar(eid)) {
+      effects_scale_rv(new_scale)
+      return()
+    }
+    persist_effects_current_edge_to_drafts()
+    drafts <- shiny::isolate(effects_drafts())
+    draft <- drafts[[eid]]
+    if (is.null(draft)) {
+      effects_scale_rv(new_scale)
+      return()
+    }
+    st <- shiny::isolate(state())
+    dat <- shiny::isolate(analysis_rv())
+    sc <- expected_effect_scales(st, dat, eid)
+    drafts[[eid]] <- convert_prior_scale_values(
+      draft,
+      from_scale = old_scale,
+      to_scale = new_scale,
+      sx = sc$sx, sy = sc$sy
+    )
+    effects_drafts(drafts)
+    effects_scale_rv(new_scale)
+    sync_effects_inputs_from_draft(eid, update_scale_radio = FALSE)
   }, ignoreInit = TRUE)
 
   output$eff_scale_note <- shiny::renderUI({
@@ -1821,9 +1835,9 @@ smt_server <- function(input, output, session) {
         "sx = %.3g, sy = %.3g (%s \u2192 %s). %s",
         sc$sx, sc$sy, sc$x_kind, sc$y_family,
         if (identical(scale, "std")) {
-          "Editing standardized \u03B2; Apply stores raw b = \u03B2 · sy / sx. Categorical predictors use a 0/1 contrast SD."
+          "Editing standardized \u03B2; Apply stores \u03B2 and infers raw b = \u03B2 · sy / sx for Simulate / power / Bayes. Categorical predictors use a 0/1 contrast SD."
         } else {
-          "Editing raw b (simulation / power units)."
+          "Editing raw b; Apply stores b and infers standardized \u03B2 = b · sx / sy when you switch scale."
         }
       )
     )
@@ -1865,14 +1879,17 @@ smt_server <- function(input, output, session) {
       return(expected_effect_preview_message("Select a link to preview."))
     }
     eid <- as.character(eid)[[1]]
-    # Live fields → raw for the focused edge; other drafts already raw
-    prior <- tryCatch(
-      read_effects_inputs_as_raw(eid),
-      error = function(e) {
-        drafts <- shiny::isolate(effects_drafts())
-        drafts[[eid]] %||% list(mean = 0, sd = 1, mean2 = 0, mean3 = 0)
-      }
-    )
+    # Preview always uses raw b (infer when the modal is in β mode)
+    prior <- tryCatch({
+      entered <- read_effects_inputs_entered()
+      draft_as_raw_prior(entered, eid)
+    }, error = function(e) {
+      drafts <- shiny::isolate(effects_drafts())
+      d <- drafts[[eid]] %||% list(
+        mean = 0, sd = 1, mean2 = 0, mean3 = 0, scale = "raw"
+      )
+      draft_as_raw_prior(d, eid)
+    })
     expected_effect_preview_plot(
       shiny::isolate(state()),
       shiny::isolate(analysis_rv()),
@@ -1891,7 +1908,8 @@ smt_server <- function(input, output, session) {
         st, eid,
         mean = pr$mean, sd = pr$sd,
         mean2 = pr$mean2, sd2 = pr$sd2,
-        mean3 = pr$mean3, sd3 = pr$sd3
+        mean3 = pr$mean3, sd3 = pr$sd3,
+        scale = pr$scale %||% "raw"
       )
     }
     skip_graph_render(TRUE)
@@ -2656,7 +2674,7 @@ smt_server <- function(input, output, session) {
     if (identical(input$inference_mode, "bayes")) {
       msg <- paste(
         "Power analysis stays on the frequentist engines.",
-        "Switch Framework to p-values or AIC/BIC, then run power."
+        "Switch Framework to p-values or Model comparison (AIC/BIC), then run power."
       )
       status(msg)
       power_modal_status_rv(msg)
@@ -3064,9 +3082,9 @@ smt_server <- function(input, output, session) {
           st, nid, intercept = as.numeric(smt_cmd_arg(args, "intercept")[[1]])
         )
       }
-      if (!is.null(smt_cmd_arg(args, "resid_sd", NULL))) {
-        st <- set_node_sim_resid_sd(
-          st, nid, resid_sd = as.numeric(smt_cmd_arg(args, "resid_sd")[[1]])
+      if (!is.null(smt_cmd_arg(args, "outcome_sd", NULL))) {
+        st <- set_node_sim_outcome_sd(
+          st, nid, outcome_sd = as.numeric(smt_cmd_arg(args, "outcome_sd")[[1]])
         )
       }
       if (!is.null(smt_cmd_arg(args, "min", NULL)) || !is.null(smt_cmd_arg(args, "max", NULL))) {
@@ -3080,7 +3098,7 @@ smt_server <- function(input, output, session) {
       status(sprintf("Updated sim knobs on '%s' via smt_cmd.", nid))
       return(list(
         ok = TRUE, message = "node sim set", id = nid,
-        mean = sp$mean, sd = sp$sd, intercept = sp$intercept, resid_sd = sp$resid_sd
+        mean = sp$mean, sd = sp$sd, intercept = sp$intercept, outcome_sd = sp$outcome_sd
       ))
     }
     if (identical(action, "set_edge_prior")) {
@@ -3090,6 +3108,8 @@ smt_server <- function(input, output, session) {
       mean <- as.numeric(smt_cmd_arg(args, "mean", 0)[[1]])
       sd <- as.numeric(smt_cmd_arg(args, "sd", 1)[[1]])
       family <- as.character(smt_cmd_arg(args, "family", "normal")[[1]])
+      scale_arg <- smt_cmd_arg(args, "scale", NULL)
+      scale <- if (is.null(scale_arg)) NULL else as.character(scale_arg[[1]])
       mean2 <- smt_cmd_arg(args, "mean2", NULL)
       sd2 <- smt_cmd_arg(args, "sd2", NULL)
       mean3 <- smt_cmd_arg(args, "mean3", NULL)
@@ -3101,21 +3121,21 @@ smt_server <- function(input, output, session) {
       st <- set_edge_prior(
         st, eid,
         mean = mean, sd = sd, family = family,
-        mean2 = mean2, sd2 = sd2, mean3 = mean3, sd3 = sd3
+        mean2 = mean2, sd2 = sd2, mean3 = mean3, sd3 = sd3,
+        scale = scale
       )
       state(st)
-      sel_eid <- shiny::isolate(selected_structural_edge_id())
-      if (!is.null(sel_eid) && identical(sel_eid, eid)) {
-        sync_prior_inputs(edge_prior(st, eid))
-        edge_plot_tick(shiny::isolate(edge_plot_tick()) + 1L)
-      }
+      edge_plot_tick(shiny::isolate(edge_plot_tick()) + 1L)
       status(sprintf("Updated prior on %s via smt_cmd.", eid))
-      pr <- edge_prior(st, eid)
+      entered <- edge_prior_entered(st, eid)
+      raw <- edge_prior(st, eid, data = shiny::isolate(analysis_rv()))
       return(list(
         ok = TRUE, message = "prior set", id = eid,
-        mean = pr$mean, sd = pr$sd,
-        mean2 = pr$mean2, sd2 = pr$sd2,
-        mean3 = pr$mean3, sd3 = pr$sd3
+        scale = entered$scale,
+        mean = entered$mean, sd = entered$sd,
+        mean2 = entered$mean2, sd2 = entered$sd2,
+        mean3 = entered$mean3, sd3 = entered$sd3,
+        raw_mean = raw$mean, raw_sd = raw$sd
       ))
     }
     if (identical(action, "set_edge_rel_kind")) {
@@ -3837,7 +3857,7 @@ smt_server <- function(input, output, session) {
     )
   }
 
-  node_sim_resid_ui <- function(st, nid) {
+  node_sim_outcome_sd_ui <- function(st, nid) {
     if (is.null(nid)) return(NULL)
     if (!nid %in% structural_dv_ids(st)) return(NULL)
     st <- ensure_node_sim_columns(st)
@@ -3853,7 +3873,7 @@ smt_server <- function(input, output, session) {
           title = paste(
             "Sets the canvas engine (lm vs glm · binomial) and how Simulate draws",
             "this outcome. Binary uses a logistic / Bernoulli draw (intercept on the",
-            "logit scale); residual SD is ignored."
+            "logit scale); Outcome SD is ignored."
           ),
           shiny::radioButtons(
             "sim_var_kind",
@@ -3899,7 +3919,7 @@ smt_server <- function(input, output, session) {
         class = "smt-sim-fields",
         title = paste(
           "Baseline logit when predictors are at reference / centered 0.",
-          "Simulate draws Bernoulli outcomes; Residual SD and Min/Max are unused."
+          "Simulate draws Bernoulli outcomes; Outcome SD and Min/Max are unused."
         ),
         shiny::numericInput(
           "sim_dv_intercept",
@@ -3926,7 +3946,9 @@ smt_server <- function(input, output, session) {
         class = "smt-sim-fields",
         title = paste(
           "Intercept = baseline when predictors are at reference / centered 0.",
-          "Residual SD adds noise; Min/Max clamp draws. Ignored by frequentist Run."
+          "Outcome SD is the target sd(Y): Simulate backsolves residual noise",
+          "from Expected slopes; also used for β↔b when data SDs are unavailable.",
+          "Min/Max clamp draws. Ignored by frequentist Run."
         ),
         shiny::numericInput(
           "sim_dv_intercept",
@@ -3936,9 +3958,9 @@ smt_server <- function(input, output, session) {
           width = "100%"
         ),
         shiny::numericInput(
-          "sim_resid_sd",
-          "SD (\u03b5)",
-          value = sp$resid_sd,
+          "sim_outcome_sd",
+          "Outcome SD",
+          value = sp$outcome_sd,
           min = 0.01,
           step = 0.1,
           width = "100%"
@@ -3993,7 +4015,7 @@ smt_server <- function(input, output, session) {
     }
   }
 
-  apply_sim_resid_from_inputs <- function() {
+  apply_sim_outcome_sd_from_inputs <- function() {
     if (!inspector_writes_allowed()) return()
     dv <- selected_dv_id()
     if (is.null(dv)) return()
@@ -4007,10 +4029,10 @@ smt_server <- function(input, output, session) {
       st1 <- set_node_sim_intercept(st1, dv, intercept = icept)
       changed <- TRUE
     }
-    s <- input$sim_resid_sd
+    s <- input$sim_outcome_sd
     if (!is.null(s) && length(s) == 1L && is.finite(s) && s > 0 &&
-          !isTRUE(all.equal(cur$resid_sd, as.numeric(s), tolerance = 1e-9))) {
-      st1 <- set_node_sim_resid_sd(st1, dv, resid_sd = s)
+          !isTRUE(all.equal(cur$outcome_sd, as.numeric(s), tolerance = 1e-9))) {
+      st1 <- set_node_sim_outcome_sd(st1, dv, outcome_sd = s)
       changed <- TRUE
     }
     lo <- input$sim_dv_min
@@ -4080,16 +4102,16 @@ smt_server <- function(input, output, session) {
     })
   })
   shiny::observeEvent(input$sim_dv_intercept, {
-    apply_sim_resid_from_inputs()
+    apply_sim_outcome_sd_from_inputs()
   }, ignoreInit = TRUE, ignoreNULL = TRUE)
-  shiny::observeEvent(input$sim_resid_sd, {
-    apply_sim_resid_from_inputs()
+  shiny::observeEvent(input$sim_outcome_sd, {
+    apply_sim_outcome_sd_from_inputs()
   }, ignoreInit = TRUE, ignoreNULL = TRUE)
   shiny::observeEvent(input$sim_dv_min, {
-    apply_sim_resid_from_inputs()
+    apply_sim_outcome_sd_from_inputs()
   }, ignoreInit = TRUE, ignoreNULL = FALSE)
   shiny::observeEvent(input$sim_dv_max, {
-    apply_sim_resid_from_inputs()
+    apply_sim_outcome_sd_from_inputs()
   }, ignoreInit = TRUE, ignoreNULL = FALSE)
 
   shiny::observeEvent(input$inspector_map_column, {
@@ -4258,7 +4280,7 @@ smt_server <- function(input, output, session) {
             ),
             node_rename_inspector_ui(st, nid),
             map_ui,
-            node_sim_resid_ui(st, dv),
+            node_sim_outcome_sd_ui(st, dv),
             shiny::selectInput(
               "dv_outcome_family",
               label = smt_label_with_help("Outcome model", "outcome_family"),

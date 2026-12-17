@@ -333,12 +333,3 @@ apply_node_position <- function(state, id, x, y) {
   state
 }
 
-#' @keywords internal
-apply_node_positions <- function(state, positions) {
-  if (is.null(positions) || !length(positions)) return(state)
-  for (id in names(positions)) {
-    pos <- positions[[id]]
-    state <- apply_node_position(state, id, pos$x, pos$y)
-  }
-  state
-}

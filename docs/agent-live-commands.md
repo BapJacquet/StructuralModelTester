@@ -4,7 +4,7 @@ Drive a **running** Structural Model Tester Shiny session from a second R proces
 
 ## Preconditions
 
-1. App is running (`run_app(...)`, typically `port = 3838`).
+1. App is running (`run_app(...)`; Shiny picks a free port and prints the URL).
 2. **Exactly one** browser tab is connected to that app (the command bus is owned by one Shiny session).
 3. Agent R session has the package loaded from the **same source tree**:
 
@@ -62,9 +62,9 @@ smt_cmd("add_edge", from = "X", to = "Y", type = "confirmatory")
 smt_cmd("set_edge_prior", from = "X", to = "Y", mean = 0.5, sd = 0.2)
 smt_cmd("set_edge_prior", from = "X", to = "Y", mean = 0.2, mean2 = -0.1, sd2 = 0.3)
 
-# Exogenous X ~ N(mean, sd); DV residual / intercept on outcome scale
+# Exogenous X ~ N(mean, sd); DV intercept + target outcome SD
 smt_cmd("set_node_sim", node = "X", mean = 0, sd = 1)
-smt_cmd("set_node_sim", node = "Y", intercept = 0, resid_sd = 1)
+smt_cmd("set_node_sim", node = "Y", intercept = 0, outcome_sd = 1)
 
 smt_cmd("set_sim_var_kind", id = "Y", kind = "continuous")  # or binary / categorical + levels=
 smt_cmd("set_outcome_family", id = "Y", family = "beta")     # auto / gaussian / beta / binomial / ordinal
@@ -108,13 +108,15 @@ All actions return a list with at least `id`, `ok`, `action`, and usually `messa
 | `set_sim_var_kind` | `id`/`node`, `kind`, optional `levels` | `continuous` / `binary` / categorical kinds; `levels` sets coding |
 | `set_outcome_family` | `id`/`node`, `family` | `auto` / `gaussian` / `beta` / `binomial` / `ordinal` |
 | `set_dv_transform` | `id`/`node`, `transform`, optional `min`, `max` | e.g. `unit01`, `unit01_open`; bounds for unit-interval maps |
-| `set_node_sim` | `id`/`node`, optional `mean`, `sd`, `intercept`, `resid_sd`, `min`, `max` | Only provided fields change |
-| `set_edge_prior` | `id` **or** `from`+`to`, `mean`, `sd`, optional `family`, optional `mean2`/`sd2`/`mean3`/`sd3` | Expected effect (linear + poly terms); default family `normal`. Null links force means to 0. |
+| `set_node_sim` | `id`/`node`, optional `mean`, `sd`, `intercept`, `outcome_sd`, `min`, `max` | `outcome_sd` = continuous target SD (noise backsolved); only provided fields change |
+| `set_edge_prior` | `id` **or** `from`+`to`, `mean`, `sd`, optional `scale` (`raw`/`std`), `family`, `mean2`/`sd2`/`mean3`/`sd3` | Stores entered Expected effect (linear + poly); omit `scale` to keep the edge's current `prior_scale` (new edges are `raw`). Sim/power/Bayes infer raw when `std`. Null links force means to 0. |
 | `set_edge_rel_kind` | `id` **or** `from`+`to`, `rel_kind` | e.g. `linear` |
 | `clear_fit` | — | Drop fit / power results |
 | `simulate` | optional `n`, `seed` | Simulate from priors + fit |
 | `run` | — | Fit current analysis data |
 | `cancel_power` | — | Request cancel of in-flight power |
+
+Not exposed (UI-only for now): Framework / α / multiplicity / IC options, **Run power…**, Bayes MCMC knobs. Drive those in the open tab if needed.
 
 List at runtime: `smt_cmd_actions()`.
 

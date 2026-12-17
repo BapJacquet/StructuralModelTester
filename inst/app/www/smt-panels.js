@@ -232,51 +232,10 @@
     });
   }
 
-  function readEdgeRelKind() {
-    var el = document.getElementById("edge_rel_kind");
-    if (!el) return "linear";
-    var v = el.value;
-    if (v) return String(v);
-    // selectize keeps the value on the original <select>
-    try {
-      if (el.selectize && el.selectize.getValue) {
-        v = el.selectize.getValue();
-        if (v) return String(v);
-      }
-    } catch (e) {}
-    return "linear";
-  }
-
-  function syncEdgePriorRel() {
-    var host = document.querySelector(".smt-edge-prior-inline");
-    if (!host) return;
-    host.setAttribute("data-rel", readEdgeRelKind());
-  }
-
-  function initEdgePriorRel() {
-    syncEdgePriorRel();
-    var el = document.getElementById("edge_rel_kind");
-    if (el && !el.__smtPriorRelBound) {
-      el.__smtPriorRelBound = true;
-      el.addEventListener("change", syncEdgePriorRel);
-    }
-    if (window.jQuery && !window.__smtPriorRelShiny) {
-      window.__smtPriorRelShiny = true;
-      $(document).on("change", "#edge_rel_kind", syncEdgePriorRel);
-      $(document).on("shiny:inputchanged", function (ev) {
-        if (ev && ev.name === "edge_rel_kind") syncEdgePriorRel();
-      });
-    }
-    // selectize / late paint
-    setTimeout(syncEdgePriorRel, 50);
-    setTimeout(syncEdgePriorRel, 250);
-  }
-
   function initAll() {
     initSplitters();
     initPlotSplitter();
     initViewToggleAdjust();
-    initEdgePriorRel();
   }
 
   function smtDebugCopy(kind, detail) {
@@ -519,13 +478,6 @@
       fire();
       setTimeout(fire, 80);
       setTimeout(fire, 250);
-    });
-    // Legacy server-push copy (often blocked without user gesture) → fallback dialog
-    Shiny.addCustomMessageHandler("smt_copy_text", function (msg) {
-      copyTextToClipboard(msg && msg.text, "TeX");
-    });
-    Shiny.addCustomMessageHandler("smt_copy_html", function (msg) {
-      copyHtmlToClipboard(msg && msg.html, msg && msg.text, "Word");
     });
   }
 

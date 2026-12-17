@@ -36,7 +36,7 @@ empty_model_state <- function() {
       sim_min = numeric(),
       sim_max = numeric(),
       sim_intercept = numeric(),
-      sim_resid_sd = numeric(),
+      sim_outcome_sd = numeric(),
       sim_var_kind = character(),
       sim_level_props = character(),
       sim_level_counts = character(),
@@ -60,6 +60,7 @@ empty_model_state <- function() {
       estimate_std = numeric(),
       label = character(),
       prior_family = character(),
+      prior_scale = character(),
       prior_mean = numeric(),
       prior_sd = numeric(),
       prior_mean2 = numeric(),
@@ -191,17 +192,20 @@ ensure_edge_to_port <- function(state) {
   ensure_edge_priors(state)
 }
 
-#' Default / migrate Normal priors on edges (unstandardized coefficient `b`)
+#' Default / migrate Normal priors on edges
 #'
-#' Stored as Normal(mean, sd) for simulation / later Bayesian work.
-#' Continuous links use mean-centered X so `mean` is a raw slope; factor links
-#' use treatment contrasts. UI: Expected b + Uncertainty. Defaults 0 / 1.
+#' Values are stored in the scale the user entered (`prior_scale`: `"raw"` or
+#' `"std"`). Simulation, power, and Bayesian priors always consume **raw** `b`
+#' via [`edge_prior()`], which converts when `prior_scale == "std"`.
 #' Polynomial terms use `mean2`/`sd2` (quadratic) and `mean3`/`sd3` (cubic).
 #' @keywords internal
 ensure_edge_priors <- function(state) {
   n <- nrow(state$edges)
   if (!"prior_family" %in% names(state$edges)) {
     state$edges$prior_family <- rep("normal", n)
+  }
+  if (!"prior_scale" %in% names(state$edges)) {
+    state$edges$prior_scale <- rep("raw", n)
   }
   if (!"prior_mean" %in% names(state$edges)) {
     state$edges$prior_mean <- rep(0, n)
@@ -226,6 +230,10 @@ ensure_edge_priors <- function(state) {
   if (any(miss_f)) state$edges$prior_family[miss_f] <- "normal"
   bad_f <- !state$edges$prior_family %in% "normal"
   if (any(bad_f)) state$edges$prior_family[bad_f] <- "normal"
+  miss_sc <- is.na(state$edges$prior_scale) | !nzchar(as.character(state$edges$prior_scale))
+  if (any(miss_sc)) state$edges$prior_scale[miss_sc] <- "raw"
+  bad_sc <- !state$edges$prior_scale %in% c("raw", "std")
+  if (any(bad_sc)) state$edges$prior_scale[bad_sc] <- "raw"
   miss_m <- is.na(state$edges$prior_mean) | !is.finite(state$edges$prior_mean)
   if (any(miss_m)) state$edges$prior_mean[miss_m] <- 0
   miss_s <- is.na(state$edges$prior_sd) | !is.finite(state$edges$prior_sd) |
@@ -244,14 +252,22 @@ ensure_edge_priors <- function(state) {
   state
 }
 
-#' Read prior for one edge (linear + optional poly degrees)
+#' Normalize prior scale token
 #' @keywords internal
-edge_prior <- function(state, edge_id) {
+normalize_prior_scale <- function(scale) {
+  scale <- as.character(scale %||% "raw")[[1]]
+  if (!scale %in% c("raw", "std")) "raw" else scale
+}
+
+#' Values as entered (raw b or standardized β) plus `scale`
+#' @keywords internal
+edge_prior_entered <- function(state, edge_id) {
   state <- ensure_edge_priors(state)
   idx <- match(edge_id, state$edges$id)
   if (is.na(idx)) {
     return(list(
       family = "normal",
+      scale = "raw",
       mean = 0, sd = 1,
       mean2 = 0, sd2 = 1,
       mean3 = 0, sd3 = 1
@@ -259,6 +275,7 @@ edge_prior <- function(state, edge_id) {
   }
   list(
     family = as.character(state$edges$prior_family[idx]),
+    scale = normalize_prior_scale(state$edges$prior_scale[idx]),
     mean = as.numeric(state$edges$prior_mean[idx]),
     sd = as.numeric(state$edges$prior_sd[idx]),
     mean2 = as.numeric(state$edges$prior_mean2[idx]),
@@ -268,18 +285,85 @@ edge_prior <- function(state, edge_id) {
   )
 }
 
+#' Convert prior means/SDs between raw b and standardized β
+#' @keywords internal
+convert_prior_scale_values <- function(pr, from_scale, to_scale, sx, sy) {
+  from_scale <- normalize_prior_scale(from_scale)
+  to_scale <- normalize_prior_scale(to_scale)
+  out <- list(
+    family = pr$family %||% "normal",
+    scale = to_scale,
+    mean = as.numeric(pr$mean %||% 0),
+    sd = as.numeric(pr$sd %||% 1),
+    mean2 = as.numeric(pr$mean2 %||% 0),
+    sd2 = as.numeric(pr$sd2 %||% 1),
+    mean3 = as.numeric(pr$mean3 %||% 0),
+    sd3 = as.numeric(pr$sd3 %||% 1)
+  )
+  if (identical(from_scale, to_scale)) {
+    if (!is.finite(out$mean)) out$mean <- 0
+    if (!is.finite(out$sd) || out$sd <= 0) out$sd <- 1
+    if (!is.finite(out$mean2)) out$mean2 <- 0
+    if (!is.finite(out$sd2) || out$sd2 <= 0) out$sd2 <- 1
+    if (!is.finite(out$mean3)) out$mean3 <- 0
+    if (!is.finite(out$sd3) || out$sd3 <= 0) out$sd3 <- 1
+    return(out)
+  }
+  conv <- if (identical(from_scale, "std") && identical(to_scale, "raw")) {
+    function(x) std_beta_to_raw_b(x, sx, sy)
+  } else {
+    function(x) raw_b_to_std_beta(x, sx, sy)
+  }
+  out$mean <- conv(out$mean)
+  out$sd <- max(conv(out$sd), 0.01)
+  out$mean2 <- conv(out$mean2)
+  out$sd2 <- max(conv(out$sd2), 0.01)
+  out$mean3 <- conv(out$mean3)
+  out$sd3 <- max(conv(out$sd3), 0.01)
+  if (!is.finite(out$mean)) out$mean <- 0
+  if (!is.finite(out$sd) || out$sd <= 0) out$sd <- 1
+  if (!is.finite(out$mean2)) out$mean2 <- 0
+  if (!is.finite(out$sd2) || out$sd2 <= 0) out$sd2 <- 1
+  if (!is.finite(out$mean3)) out$mean3 <- 0
+  if (!is.finite(out$sd3) || out$sd3 <= 0) out$sd3 <- 1
+  out
+}
+
+#' Read prior for one edge as **raw** b (infer from β when stored as std)
+#'
+#' @param data Optional analysis data for sx/sy; falls back to sim knobs.
+#' @keywords internal
+edge_prior <- function(state, edge_id, data = NULL) {
+  ent <- edge_prior_entered(state, edge_id)
+  if (identical(ent$scale, "raw")) return(ent)
+  sc <- expected_effect_scales(state, data, edge_id)
+  convert_prior_scale_values(ent, from_scale = "std", to_scale = "raw",
+                             sx = sc$sx, sy = sc$sy)
+}
+
 #' Set Normal prior parameters on one edge (does not clear fit estimates)
+#'
+#' Stores the values as entered. Pass `scale = "std"` when `mean`/`sd` are
+#' standardized β; simulation and Bayes still use raw via [`edge_prior()`].
 #'
 #' @param mean,sd Linear (degree-1) expected coefficient and SD.
 #' @param mean2,sd2 Quadratic term prior (used when `rel_kind` is quadratic/cubic).
 #' @param mean3,sd3 Cubic term prior (used when `rel_kind` is cubic).
+#' @param scale `"raw"`, `"std"`, or `NULL` to keep the edge's current
+#'   `prior_scale` (defaults to `"raw"` when unset).
 #' @keywords internal
 set_edge_prior <- function(state, edge_id, mean = 0, sd = 1, family = "normal",
-                           mean2 = NULL, sd2 = NULL, mean3 = NULL, sd3 = NULL) {
+                           mean2 = NULL, sd2 = NULL, mean3 = NULL, sd3 = NULL,
+                           scale = NULL) {
   state <- ensure_edge_priors(state)
   idx <- match(edge_id, state$edges$id)
   if (is.na(idx)) return(state)
   if (!identical(family, "normal")) family <- "normal"
+  if (is.null(scale) || !nzchar(as.character(scale)[[1]])) {
+    scale <- normalize_prior_scale(state$edges$prior_scale[idx])
+  } else {
+    scale <- normalize_prior_scale(scale)
+  }
   # Null links hypothesize absence of effect — Expected means stay at 0.
   if (identical(as.character(state$edges$type[idx]), "null")) {
     mean <- 0
@@ -291,6 +375,7 @@ set_edge_prior <- function(state, edge_id, mean = 0, sd = 1, family = "normal",
   if (!is.finite(mean)) mean <- 0
   if (!is.finite(sd) || sd <= 0) sd <- 1
   state$edges$prior_family[idx] <- family
+  state$edges$prior_scale[idx] <- scale
   state$edges$prior_mean[idx] <- mean
   state$edges$prior_sd[idx] <- sd
   if (!is.null(mean2)) {
@@ -680,7 +765,7 @@ add_node <- function(state, label, observed_column = NA_character_,
     sim_min = NA_real_,
     sim_max = NA_real_,
     sim_intercept = 0,
-    sim_resid_sd = 1,
+    sim_outcome_sd = 1,
     sim_var_kind = "continuous",
     sim_level_props = NA_character_,
     sim_level_counts = NA_character_,
@@ -738,7 +823,7 @@ add_interaction_node <- function(state) {
     sim_min = NA_real_,
     sim_max = NA_real_,
     sim_intercept = 0,
-    sim_resid_sd = 1,
+    sim_outcome_sd = 1,
     sim_var_kind = "continuous",
     sim_level_props = NA_character_,
     sim_level_counts = NA_character_,
@@ -899,6 +984,7 @@ add_edge <- function(state, from, to,
       estimate_std = NA_real_,
       label = lab,
       prior_family = "normal",
+      prior_scale = "raw",
       prior_mean = 0,
       prior_sd = 1,
       prior_mean2 = 0,
@@ -963,6 +1049,7 @@ add_edge <- function(state, from, to,
     estimate_std = NA_real_,
     label = lab,
     prior_family = "normal",
+    prior_scale = "raw",
     prior_mean = prior_mean0,
     prior_sd = 1,
     prior_mean2 = 0,
@@ -1041,7 +1128,9 @@ ensure_node_r2_columns <- function(state) {
 #'   simulated values are clamped into this range.
 #' - `sim_intercept`: structural-DV intercept on the outcome scale (default 0);
 #'   baseline mean when predictors are at reference / centered 0.
-#' - `sim_resid_sd`: structural-DV residual SD on the outcome scale (default 1).
+#' - `sim_outcome_sd`: continuous DV / indicator **target outcome SD** (default 1);
+#'   Simulate backsolves residual noise so Var(η)+σ² matches when possible.
+#'   Legacy projects with `sim_resid_sd` are migrated on load.
 #' - `sim_var_kind`: declared type for unmapped nodes
 #'   (`continuous` / `categorical` / `binary`).
 #' - `sim_level_props`: encoded level=proportion map for factor simulation.
@@ -1066,8 +1155,15 @@ ensure_node_sim_columns <- function(state) {
   if (!"sim_intercept" %in% names(state$nodes)) {
     state$nodes$sim_intercept <- rep(0, n)
   }
-  if (!"sim_resid_sd" %in% names(state$nodes)) {
-    state$nodes$sim_resid_sd <- rep(1, n)
+  # Migrate legacy sim_resid_sd → sim_outcome_sd
+  if ("sim_resid_sd" %in% names(state$nodes) && !"sim_outcome_sd" %in% names(state$nodes)) {
+    state$nodes$sim_outcome_sd <- state$nodes$sim_resid_sd
+  }
+  if ("sim_resid_sd" %in% names(state$nodes)) {
+    state$nodes$sim_resid_sd <- NULL
+  }
+  if (!"sim_outcome_sd" %in% names(state$nodes)) {
+    state$nodes$sim_outcome_sd <- rep(1, n)
   }
   if (!"sim_var_kind" %in% names(state$nodes)) {
     state$nodes$sim_var_kind <- rep("continuous", n)
@@ -1105,9 +1201,9 @@ ensure_node_sim_columns <- function(state) {
   }
   miss_i <- is.na(state$nodes$sim_intercept) | !is.finite(state$nodes$sim_intercept)
   if (any(miss_i)) state$nodes$sim_intercept[miss_i] <- 0
-  miss_r <- is.na(state$nodes$sim_resid_sd) | !is.finite(state$nodes$sim_resid_sd) |
-    state$nodes$sim_resid_sd <= 0
-  if (any(miss_r)) state$nodes$sim_resid_sd[miss_r] <- 1
+  miss_r <- is.na(state$nodes$sim_outcome_sd) | !is.finite(state$nodes$sim_outcome_sd) |
+    state$nodes$sim_outcome_sd <= 0
+  if (any(miss_r)) state$nodes$sim_outcome_sd[miss_r] <- 1
   miss_k <- is.na(state$nodes$sim_var_kind) | !nzchar(state$nodes$sim_var_kind)
   if (any(miss_k)) state$nodes$sim_var_kind[miss_k] <- "continuous"
   bad_k <- !state$nodes$sim_var_kind %in% c("continuous", "categorical", "binary")
@@ -1136,21 +1232,21 @@ node_is_structural_exogenous <- function(state, node_id) {
 }
 
 #' Simulation knobs for one node
-#' @return list(mean, sd, resid_sd, intercept, min, max)
+#' @return list(mean, sd, outcome_sd, intercept, min, max)
 #' @keywords internal
 node_sim_params <- function(state, node_id) {
   state <- ensure_node_sim_columns(state)
   idx <- match(node_id, state$nodes$id)
   if (is.na(idx)) {
     return(list(
-      mean = 0, sd = 1, resid_sd = 1, intercept = 0,
+      mean = 0, sd = 1, outcome_sd = 1, intercept = 0,
       min = NA_real_, max = NA_real_
     ))
   }
   list(
     mean = as.numeric(state$nodes$sim_mean[idx]),
     sd = as.numeric(state$nodes$sim_sd[idx]),
-    resid_sd = as.numeric(state$nodes$sim_resid_sd[idx]),
+    outcome_sd = as.numeric(state$nodes$sim_outcome_sd[idx]),
     intercept = as.numeric(state$nodes$sim_intercept[idx]),
     min = as.numeric(state$nodes$sim_min[idx]),
     max = as.numeric(state$nodes$sim_max[idx])
@@ -1173,13 +1269,6 @@ sim_clamp_values <- function(x, min = NA_real_, max = NA_real_) {
   if (is.finite(lo)) x[is.finite(x) & x < lo] <- lo
   if (is.finite(hi)) x[is.finite(x) & x > hi] <- hi
   x
-}
-
-#' Clamp a simulated continuous column using the node's sim_min / sim_max
-#' @keywords internal
-sim_clamp_node_values <- function(state, node_id, x) {
-  sp <- node_sim_params(state, node_id)
-  sim_clamp_values(x, min = sp$min, max = sp$max)
 }
 
 #' Set exogenous continuous simulation mean/SD (does not clear fits)
@@ -1217,15 +1306,15 @@ set_node_sim_bounds <- function(state, node_id, min = NA_real_, max = NA_real_) 
   state
 }
 
-#' Set structural-DV residual SD on the outcome scale (does not clear fits)
+#' Set continuous DV / indicator target outcome SD (does not clear fits)
 #' @keywords internal
-set_node_sim_resid_sd <- function(state, node_id, resid_sd = 1) {
+set_node_sim_outcome_sd <- function(state, node_id, outcome_sd = 1) {
   state <- ensure_node_sim_columns(state)
   idx <- match(node_id, state$nodes$id)
   if (is.na(idx)) return(state)
-  resid_sd <- as.numeric(resid_sd)
-  if (!is.finite(resid_sd) || resid_sd <= 0) resid_sd <- 1
-  state$nodes$sim_resid_sd[idx] <- resid_sd
+  outcome_sd <- as.numeric(outcome_sd)
+  if (!is.finite(outcome_sd) || outcome_sd <= 0) outcome_sd <- 1
+  state$nodes$sim_outcome_sd[idx] <- outcome_sd
   state
 }
 

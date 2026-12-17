@@ -95,10 +95,77 @@ test_that("Apply path: set_edge_prior clears zero gate for confirmatory", {
   )
   st <- StructuralModelTester:::set_edge_prior(st, eid, mean = 0.35, sd = 0.5)
   expect_equal(st$edges$prior_mean[[1]], 0.35)
+  expect_identical(st$edges$prior_scale[[1]], "raw")
   expect_identical(
     StructuralModelTester:::confirmatory_zero_prior_edge_ids(st),
     character()
   )
+})
+
+test_that("stored β is kept; edge_prior infers raw b", {
+  st <- StructuralModelTester:::empty_model_state()
+  st <- StructuralModelTester:::add_node(
+    st, "X", kind = "observed", observed_column = "X"
+  )
+  st <- StructuralModelTester:::add_node(
+    st, "Y", kind = "observed", observed_column = "Y"
+  )
+  st <- StructuralModelTester:::add_edge(st, "X", "Y", type = "confirmatory")
+  eid <- st$edges$id[[1]]
+  dat <- data.frame(X = c(0, 2, 4, 6), Y = c(10, 20, 30, 40))
+  sc <- StructuralModelTester:::expected_effect_scales(st, dat, eid)
+  beta <- 0.5
+  st <- StructuralModelTester:::set_edge_prior(
+    st, eid, mean = beta, sd = 0.25, scale = "std"
+  )
+  entered <- StructuralModelTester:::edge_prior_entered(st, eid)
+  expect_identical(entered$scale, "std")
+  expect_equal(entered$mean, beta)
+  expect_equal(st$edges$prior_mean[[1]], beta)
+
+  raw <- StructuralModelTester:::edge_prior(st, eid, data = dat)
+  expect_identical(raw$scale, "raw")
+  expect_equal(raw$mean, beta * sc$sy / sc$sx, tolerance = 1e-9)
+  expect_equal(raw$sd, 0.25 * sc$sy / sc$sx, tolerance = 1e-9)
+
+  # Non-zero β clears the confirmatory zero gate via inferred raw
+  expect_identical(
+    StructuralModelTester:::confirmatory_zero_prior_edge_ids(st),
+    character()
+  )
+
+  js <- StructuralModelTester:::model_to_json(st)
+  st2 <- StructuralModelTester:::model_from_json(js)
+  expect_identical(st2$edges$prior_scale[[1]], "std")
+  expect_equal(st2$edges$prior_mean[[1]], beta)
+  raw2 <- StructuralModelTester:::edge_prior(st2, eid, data = dat)
+  expect_equal(raw2$mean, raw$mean, tolerance = 1e-9)
+})
+
+test_that("stored raw stays raw; std is inferred only on demand", {
+  st <- StructuralModelTester:::empty_model_state()
+  st <- StructuralModelTester:::add_node(
+    st, "X", kind = "observed", observed_column = "X"
+  )
+  st <- StructuralModelTester:::add_node(
+    st, "Y", kind = "observed", observed_column = "Y"
+  )
+  st <- StructuralModelTester:::add_edge(st, "X", "Y", type = "confirmatory")
+  eid <- st$edges$id[[1]]
+  dat <- data.frame(X = c(0, 2, 4, 6), Y = c(10, 20, 30, 40))
+  sc <- StructuralModelTester:::expected_effect_scales(st, dat, eid)
+  st <- StructuralModelTester:::set_edge_prior(
+    st, eid, mean = 1.2, sd = 0.4, scale = "raw"
+  )
+  entered <- StructuralModelTester:::edge_prior_entered(st, eid)
+  expect_identical(entered$scale, "raw")
+  expect_equal(entered$mean, 1.2)
+  raw <- StructuralModelTester:::edge_prior(st, eid, data = dat)
+  expect_equal(raw$mean, 1.2)
+  as_std <- StructuralModelTester:::convert_prior_scale_values(
+    entered, from_scale = "raw", to_scale = "std", sx = sc$sx, sy = sc$sy
+  )
+  expect_equal(as_std$mean, 1.2 * sc$sx / sc$sy, tolerance = 1e-9)
 })
 
 test_that("expected-effects modal and power targets expose editor entry", {

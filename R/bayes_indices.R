@@ -54,20 +54,6 @@ rope_bounds_from_std_effect <- function(sy, sx, rope_k = 0.1) {
   c(low = -hw, high = hw)
 }
 
-#' Fallback ROPE when only a prior SD is available (legacy / no design matrix)
-#'
-#' Prefer [rope_bounds_from_std_effect()] / [rope_bounds_for_fit_term()] whenever
-#' data SDs exist. Kept for mediation product priors and unit tests without a fit.
-#' @keywords internal
-rope_bounds_from_prior <- function(prior_sd, rope_k = 0.1) {
-  sd <- as.numeric(prior_sd)
-  k <- as.numeric(rope_k)
-  if (!is.finite(sd) || sd <= 0) sd <- 1
-  if (!is.finite(k) || k <= 0) k <- 0.1
-  hw <- k * sd
-  c(low = -hw, high = hw)
-}
-
 #' Share of draws inside the ROPE
 #' @keywords internal
 rope_pct_of <- function(x, rope) {
@@ -78,44 +64,6 @@ rope_pct_of <- function(x, rope) {
   hi <- as.numeric(rope[[2]])
   if (!is.finite(lo) || !is.finite(hi)) return(NA_real_)
   mean(x >= lo & x <= hi)
-}
-
-#' Prior probability mass inside the ROPE (normal prior)
-#' @keywords internal
-rope_prior_mass <- function(prior_mean = 0, prior_sd = 1, rope = c(-0.1, 0.1)) {
-  mu <- as.numeric(prior_mean)
-  sd <- as.numeric(prior_sd)
-  if (!is.finite(mu)) mu <- 0
-  if (!is.finite(sd) || sd <= 0) sd <- 1
-  if (length(rope) < 2L) return(NA_real_)
-  lo <- as.numeric(rope[[1]])
-  hi <- as.numeric(rope[[2]])
-  if (!is.finite(lo) || !is.finite(hi)) return(NA_real_)
-  if (hi < lo) {
-    tmp <- lo
-    lo <- hi
-    hi <- tmp
-  }
-  stats::pnorm(hi, mean = mu, sd = sd) - stats::pnorm(lo, mean = mu, sd = sd)
-}
-
-#' Bayes factor BF10 for “outside ROPE” vs “inside ROPE”
-#'
-#' Makowski et al. (2019): prior vs posterior odds of lying outside the ROPE.
-#' BF10 > 1 favors a non-negligible effect. Less useful when the Expected prior
-#' already puts near-zero mass in the ROPE (ratio ≈ 1).
-#' @keywords internal
-bf10_rope_of <- function(x, rope, prior_mean = 0, prior_sd = 1) {
-  p_post <- rope_pct_of(x, rope)
-  p_prior <- rope_prior_mass(prior_mean, prior_sd, rope)
-  if (!is.finite(p_post) || !is.finite(p_prior)) return(NA_real_)
-  # Avoid 0/1 odds blowing up from Monte Carlo / tiny tails
-  eps <- 1e-10
-  p_post <- min(max(p_post, eps), 1 - eps)
-  p_prior <- min(max(p_prior, eps), 1 - eps)
-  odds_out_post <- (1 - p_post) / p_post
-  odds_out_prior <- (1 - p_prior) / p_prior
-  as.numeric(odds_out_post / odds_out_prior)
 }
 
 #' Savage–Dickey log BF10 for a point null at 0
@@ -147,13 +95,6 @@ log_bf10_point_null_of <- function(x, prior_mean = 0, prior_sd = 1, null = 0) {
   f_post <- stats::approx(d$x, d$y, xout = null, rule = 2)$y
   if (!is.finite(f_post) || f_post <= 0) return(Inf)
   as.numeric(log(f_prior) - log(f_post))
-}
-
-#' @keywords internal
-bf10_point_null_of <- function(x, prior_mean = 0, prior_sd = 1, null = 0) {
-  lb <- log_bf10_point_null_of(x, prior_mean = prior_mean, prior_sd = prior_sd, null = null)
-  if (is.na(lb)) return(NA_real_)
-  exp(lb)
 }
 
 #' Prior→posterior information gain (KL divergence, nats)
@@ -236,18 +177,6 @@ brms_term_draws <- function(fit, term) {
   }
   if (!col %in% colnames(dm)) return(numeric())
   as.numeric(dm[, col])
-}
-
-#' Build per-term ROPE bounds (legacy prior-SD fallback; prefer fit-based ROPE)
-#' @keywords internal
-brms_rope_by_term <- function(state, preds, term_meta, rope_k = 0.1) {
-  term_meta <- term_meta %||% list()
-  out <- list()
-  for (tn in names(term_meta)) {
-    sp <- edge_normal_prior(state, preds, term_meta[[tn]])
-    out[[tn]] <- rope_bounds_from_prior(sp$sd, rope_k)
-  }
-  out
 }
 
 #' Posterior narrowing: prior SD / posterior SD
@@ -382,211 +311,5 @@ bayes_term_summary <- function(draws, rope = c(-0.1, 0.1), ci = 0.95,
     ),
     post_narrow = post_narrow_of(post_sd, prior_sd),
     includes_null = !identical(decision, "reject")
-  )
-}
-
-
-#' Highest-density interval from a sample
-#' @keywords internal
-hdi_bounds <- function(x, ci = 0.95) {
-  x <- sort(as.numeric(x[is.finite(x)]))
-  n <- length(x)
-  if (!n) return(c(low = NA_real_, high = NA_real_))
-  ci <- as.numeric(ci)
-  if (!is.finite(ci) || ci <= 0 || ci >= 1) ci <- 0.95
-  kn <- max(1L, floor(ci * n))
-  if (kn >= n) return(c(low = x[[1]], high = x[[n]]))
-  widths <- x[kn:n] - x[seq_len(n - kn + 1L)]
-  i <- which.min(widths)
-  c(low = x[[i]], high = x[[i + kn - 1L]])
-}
-
-#' Probability of Direction (pd): mass on the median's side of 0
-#' @keywords internal
-posterior_pd <- function(x) {
-  x <- as.numeric(x[is.finite(x)])
-  if (!length(x)) return(NA_real_)
-  med <- stats::median(x)
-  if (!is.finite(med) || med == 0) {
-    return(max(mean(x > 0), mean(x < 0)))
-  }
-  mean(sign(x) == sign(med))
-}
-
-#' Default ROPE half-width on a unit-standardized scale: `± rope_k`
-#'
-#' Used when no `sd(y)` / `sd(x)` are supplied. Prefer data-scale helpers.
-#' @keywords internal
-rope_from_prior_sd <- function(prior_sd = 1, rope_k = 0.1) {
-  # Ignore prior_sd for the decision band; keep the argument for call-site compat.
-  k <- as.numeric(rope_k)
-  if (!is.finite(k) || k <= 0) k <- 0.1
-  c(low = -k, high = k)
-}
-
-#' Share of draws inside the ROPE
-#' @keywords internal
-rope_percentage <- function(x, rope_low, rope_high) {
-  x <- as.numeric(x[is.finite(x)])
-  if (!length(x) || !is.finite(rope_low) || !is.finite(rope_high)) return(NA_real_)
-  if (rope_low > rope_high) {
-    tmp <- rope_low
-    rope_low <- rope_high
-    rope_high <- tmp
-  }
-  mean(x >= rope_low & x <= rope_high)
-}
-
-#' Kruschke HDI+ROPE decision
-#'
-#' @return `"reject"`, `"accept"`, or `"undecided"`
-#' @keywords internal
-hdi_rope_decision <- function(hdi_low, hdi_high, rope_low, rope_high) {
-  if (!all(is.finite(c(hdi_low, hdi_high, rope_low, rope_high)))) {
-    return(NA_character_)
-  }
-  if (rope_low > rope_high) {
-    tmp <- rope_low
-    rope_low <- rope_high
-    rope_high <- tmp
-  }
-  if (hdi_high < rope_low || hdi_low > rope_high) return("reject")
-  if (hdi_low >= rope_low && hdi_high <= rope_high) return("accept")
-  "undecided"
-}
-
-#' Posterior / prior summaries for one coefficient sample
-#' @keywords internal
-bayes_coef_indices <- function(draws, ci = 0.95, prior_mean = 0, prior_sd = 1,
-                               rope_k = 0.1, rope_low = NULL, rope_high = NULL) {
-  draws <- as.numeric(draws[is.finite(draws)])
-  rope <- if (is.finite(rope_low %||% NA_real_) && is.finite(rope_high %||% NA_real_)) {
-    c(low = as.numeric(rope_low), high = as.numeric(rope_high))
-  } else {
-    rope_from_prior_sd(prior_sd, rope_k = rope_k)
-  }
-  hdi <- hdi_bounds(draws, ci = ci)
-  pd <- posterior_pd(draws)
-  rp <- rope_percentage(draws, rope[["low"]], rope[["high"]])
-  decision <- hdi_rope_decision(hdi[["low"]], hdi[["high"]], rope[["low"]], rope[["high"]])
-  list(
-    est = if (length(draws)) mean(draws) else NA_real_,
-    se = if (length(draws)) stats::sd(draws) else NA_real_,
-    ci_low = hdi[["low"]],
-    ci_high = hdi[["high"]],
-    ci_level = as.numeric(ci),
-    pd = pd,
-    rope_low = unname(rope[["low"]]),
-    rope_high = unname(rope[["high"]]),
-    rope_pct = rp,
-    rope_decision = decision,
-    includes_zero = if (is.na(decision)) NA else !identical(decision, "reject"),
-    prior_mean = as.numeric(prior_mean %||% 0),
-    prior_sd = as.numeric(prior_sd %||% 1)
-  )
-}
-
-#' Draw matrix of population-level slopes from a brms fit
-#' @keywords internal
-brms_slope_draws <- function(fit) {
-  if (!inherits(fit, "brmsfit")) return(NULL)
-  dm <- tryCatch(as.matrix(brms::as_draws_matrix(fit)), error = function(e) NULL)
-  if (is.null(dm) || !ncol(dm)) return(NULL)
-  keep <- grepl("^b_", colnames(dm))
-  if (!any(keep)) return(NULL)
-  out <- dm[, keep, drop = FALSE]
-  colnames(out) <- sub("^b_", "", colnames(out))
-  colnames(out)[colnames(out) == "Intercept"] <- "(Intercept)"
-  out
-}
-
-#' Enrich a brms fixef table with HDI, pd, and ROPE columns
-#'
-#' `term_priors` is an optional named list of lists with `mean`, `sd` for ROPE.
-#' @keywords internal
-brms_coef_table <- function(fit, ci = 0.95, rope_k = 0.1, term_priors = NULL) {
-  ci <- as.numeric(ci)
-  if (!is.finite(ci) || ci <= 0 || ci >= 1) ci <- 0.95
-  rope_k <- as.numeric(rope_k %||% 0.1)
-  if (!is.finite(rope_k) || rope_k <= 0) rope_k <- 0.1
-  fx <- as.data.frame(brms::fixef(fit))
-  draws <- brms_slope_draws(fit)
-  n <- nrow(fx)
-  fx$ci_low <- rep(NA_real_, n)
-  fx$ci_high <- rep(NA_real_, n)
-  fx$pd <- rep(NA_real_, n)
-  fx$rope_low <- rep(NA_real_, n)
-  fx$rope_high <- rep(NA_real_, n)
-  fx$rope_pct <- rep(NA_real_, n)
-  fx$rope_decision <- rep(NA_character_, n)
-  fx$includes_zero <- rep(NA, n)
-  fx$prior_mean <- rep(NA_real_, n)
-  fx$prior_sd <- rep(NA_real_, n)
-  for (i in seq_len(n)) {
-    nm <- rownames(fx)[[i]]
-    d <- if (!is.null(draws) && nm %in% colnames(draws)) draws[, nm] else numeric()
-    pr <- if (!is.null(term_priors) && nm %in% names(term_priors)) {
-      term_priors[[nm]]
-    } else {
-      list(mean = 0, sd = 1)
-    }
-    rope <- if (identical(nm, "(Intercept)")) {
-      rope_bounds_from_std_effect(1, 1, rope_k)
-    } else {
-      rope_bounds_for_fit_term(fit, nm, rope_k)
-    }
-    idx <- bayes_coef_indices(
-      d, ci = ci,
-      prior_mean = pr$mean %||% 0,
-      prior_sd = pr$sd %||% 1,
-      rope_k = rope_k,
-      rope_low = rope[["low"]],
-      rope_high = rope[["high"]]
-    )
-    fx$ci_low[[i]] <- idx$ci_low
-    fx$ci_high[[i]] <- idx$ci_high
-    fx$pd[[i]] <- idx$pd
-    fx$rope_low[[i]] <- idx$rope_low
-    fx$rope_high[[i]] <- idx$rope_high
-    fx$rope_pct[[i]] <- idx$rope_pct
-    fx$rope_decision[[i]] <- idx$rope_decision
-    fx$includes_zero[[i]] <- idx$includes_zero
-    fx$prior_mean[[i]] <- idx$prior_mean
-    fx$prior_sd[[i]] <- idx$prior_sd
-  }
-  fx
-}
-
-#' Pull optional Bayesian columns from a coef table row
-#' @keywords internal
-path_coef_bayes_fields <- function(ct, term) {
-  empty <- list(
-    pd = NA_real_, rope_low = NA_real_, rope_high = NA_real_,
-    rope_pct = NA_real_, rope_decision = NA_character_,
-    prior_mean = NA_real_, prior_sd = NA_real_, includes_zero = NA
-  )
-  if (is.null(ct) || !term %in% rownames(ct)) return(empty)
-  getn <- function(col) {
-    if (!col %in% names(ct)) return(NA_real_)
-    as.numeric(ct[term, col])
-  }
-  getc <- function(col) {
-    if (!col %in% names(ct)) return(NA_character_)
-    as.character(ct[term, col])
-  }
-  inc <- if ("includes_zero" %in% names(ct)) {
-    as.logical(ct[term, "includes_zero"])
-  } else {
-    NA
-  }
-  list(
-    pd = getn("pd"),
-    rope_low = getn("rope_low"),
-    rope_high = getn("rope_high"),
-    rope_pct = getn("rope_pct"),
-    rope_decision = getc("rope_decision"),
-    prior_mean = getn("prior_mean"),
-    prior_sd = getn("prior_sd"),
-    includes_zero = inc
   )
 }

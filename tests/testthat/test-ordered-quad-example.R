@@ -62,7 +62,7 @@ test_that("ordered poly fit recovers sim priors (same score order)", {
     st, "Stage", base = "None", ordered = TRUE, levels = levs, data = NULL
   )
   st <- StructuralModelTester:::set_node_sim_intercept(st, "Y", intercept = 10)
-  st <- StructuralModelTester:::set_node_sim_resid_sd(st, "Y", resid_sd = 0.05)
+  st <- StructuralModelTester:::set_node_sim_outcome_sd(st, "Y", outcome_sd = 0.05)
   st <- StructuralModelTester:::add_edge(st, "Stage", "Y", type = "confirmatory")
   eid <- st$edges$id[[1]]
   st <- StructuralModelTester:::set_edge_rel_kind(st, eid, "quadratic")

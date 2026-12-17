@@ -6,8 +6,10 @@
 #'
 #' @param state Model state.
 #' @param data Data frame.
-#' @param alpha Significance level for marking exploratory edges / confirmatory tests.
-#' @param mark_nonsig If TRUE, exploratory edges with p > alpha are marked excluded.
+#' @param alpha Significance level for confirmatory mute (p > α), exploratory
+#'   marking (p > α), null rejection (p < α), and power detection.
+#' @param mark_nonsig If TRUE, exploratory edges with p > alpha and null edges
+#'   with p < alpha are marked excluded. Confirmatory edges are never excluded.
 #' @param conf_adjust Multiplicity adjustment applied to confirmatory edge p-values
 #'   (`none`, `bonferroni`, `holm`, `BH`). Adjusted p-values are written onto
 #'   confirmatory edges (and matching estimate rows) for display and detection.
@@ -1808,16 +1810,6 @@ latent_pca_block_ui <- function(result, state, latent_id) {
     ))
   }
   shiny::div(class = "smt-cfa-inspector", pca)
-}
-
-#' @keywords internal
-#' @rdname latent_cfa_block_ui
-latent_cfa_inspector_ui <- function(result, state, latent_id) {
-  # Compatibility wrapper: both blocks stacked (tests / older callers)
-  shiny::tagList(
-    latent_cfa_block_ui(result, state, latent_id),
-    latent_pca_block_ui(result, state, latent_id)
-  )
 }
 
 #' HTML table of PCA item loadings (items × components)

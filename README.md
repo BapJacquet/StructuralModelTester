@@ -1,6 +1,6 @@
 # Structural Model Tester
 
-Visual path / SEM workbench for R: draw the model, set expected effects as priors, simulate or fit real data (classical, information-criteria search, or Bayesian), and plan sample size — in one Shiny app.
+Visual path / SEM workbench for R: draw the model, set expected effects as priors, simulate or fit real data (classical, Model comparison / AIC/BIC, or Bayesian), and plan sample size — in one Shiny app.
 
 <p align="center">
   <img src="man/figures/readme-app-overview.png" alt="Structural Model Tester app overview" width="900"/>
@@ -9,11 +9,11 @@ Visual path / SEM workbench for R: draw the model, set expected effects as prior
 ## What it does
 
 - **Canvas model editor** — observed / latent / interaction (×) nodes; drag links that are *fixed*, *confirmatory*, *null* (predicted absence), *exploratory*, or *measurement*
-- **Three inference frameworks** — classical **p-values** (optional exploratory marking + confirmatory multiplicity correction); **AIC/BIC search** with optional full model averaging and **Σw** link rejection; **Bayesian (brms)** with HDI, pd, ROPE, log BF₁₀, and MCMC / PPC diagnostics
+- **Three inference frameworks** — classical **p-values** (optional exploratory / null marking + confirmatory multiplicity correction); **Model comparison (AIC/BIC)** with optional full model averaging and **Σw** link rejection; **Bayesian (brms)** with HDI, pd, ROPE, log BF₁₀, and MCMC / PPC diagnostics
 - **Simulation from expected `b`** — unstandardized slopes (also used as normal priors under Bayesian); treatment contrasts for factors; Inter / Intra allocation with probability or exact level counts
 - **Conditional / marginal & mediation plots** — inspect a link with prior band and fit overlay; path tables include via / total effects when mediators are present
 - **Pedagogical field help** — clickable `?` modals on controls (priors, ROPE, BF₁₀, MCMC, …)
-- **Confirmatory power analysis** — Monte Carlo power and null false-detection curves, with a recommended **N\***
+- **Confirmatory power analysis** — Monte Carlo power and false-detection curves (effects set to 0), with a recommended **N\***
 
 Works anywhere R runs (Linux, Windows, macOS). If no system browser is configured, `run_app()` still starts and prints the URL.
 
@@ -39,7 +39,7 @@ Selecting a link opens the **Conditional / marginal effect** panel. Interaction 
   <img src="man/figures/readme-age-effect.png" alt="Continuous Age → Score effect with expected b" width="700"/>
 </p>
 
-Continuous links use **Expected `b`** (raw slope), not standardized β — so simulation and Bayesian priors match the units you type.
+Expected effects can be entered as raw **`b`** or standardized **β** (stored as entered; the other scale is inferred). Simulate / power / Bayes always use raw `b`.
 
 ### Power and false detections
 
@@ -51,14 +51,14 @@ Continuous links use **Expected `b`** (raw slope), not standardized β — so si
   <img src="man/figures/readme-fdr.png" alt="Null false-detection rates by sample size" width="700"/>
 </p>
 
-**Run Power Analysis** estimates detection power under your expected effects and, with confirmatory effects set to 0, the rate of detecting *k* spurious links. Search mode can require Σw ≥ a threshold (default 0.95) so N\* targets both power and low false retention.
+**Run power…** estimates detection power under your expected effects and, with confirmatory effects set to 0, the rate of detecting *k* spurious links. In **Model comparison** mode, power applies the Min Σw floor only when **Reject links with Σw below threshold** is on (default); then N\* can target both power ≥ 80% and P(0 false detections) ≥ 95%. Under p-values, N\* uses power ≥ 80% only.
 
 ## Install
 
 ```r
 install.packages(c(
-  "shiny", "ggplot2", "lavaan", "readr", "readxl",
-  "jsonlite", "DT", "lme4", "lmerTest", "emmeans"
+  "shiny", "htmltools", "ggplot2", "lavaan", "readr", "readxl",
+  "jsonlite", "DT", "lme4", "lmerTest", "emmeans", "glmmTMB", "ordinal"
 ))
 # Optional Bayesian backend:
 # install.packages(c("brms", "cmdstanr"))  # or rstan
@@ -100,12 +100,12 @@ Stop the app from the R console with **Esc** (RStudio / Positron) or **Ctrl+C** 
 
 1. On launch, a welcome modal offers built-in examples (**Path model**, **Causal chain**, **Interaction**, **Repeated measures**, **Latent measurement**, **Ordered quadratic**) or **Start blank**. Nothing is loaded until you choose. Reopen anytime via **Examples** in the top bar — or **Open data** (CSV / TSV / Excel / RDS). For SoSci Survey exports, set **Skip rows after header** to `1` on the Data tab to drop the description row.
 2. In **Variables**, click **＋** to place observed nodes (or **Add node** / **Add latent** / **Interaction**).
-3. On **Model**, drag between ports. Choose link role: Fixed / Confirmatory / Exploratory / Measurement. Pick a **Framework** (p-values, AIC/BIC search, or Bayesian).
-4. Set **Expected `b`** (and uncertainty) on selected structural links for simulation, power, and Bayesian priors.
+3. On **Model**, drag between ports. Choose link role: Fixed / Confirmatory / Null (predicted absence) / Exploratory / Measurement. Pick a **Framework** (p-values, Model comparison (AIC/BIC), or Bayesian).
+4. Open **Expected effects…** on a structural link (or from **Run power…**) to set means and uncertainty as raw `b` or standardized β. Null links lock Expected means at 0 and are omitted from that modal.
 5. **Run** on loaded data, or **Simulate** from the generative settings, then inspect the canvas, equations, path-coefficient table, and link plots (plus MCMC/PPC under Bayesian).
-6. Optionally **Run Power Analysis** for confirmatory N\*.
+6. Optionally **Run power…** for confirmatory N\*. Use **Prepare** to wrangle columns before mapping, and pin Results blocks into **Report** when you want an exportable write-up.
 
-**Save project** / **Open project** stores the graph (nodes, links, priors, sim knobs) as JSON. Data files are opened separately.
+**Save project** / **Open project** stores the graph (nodes, links, priors, sim knobs) as JSON — not the Analysis-panel Framework / α / MCMC settings, and not the data table (open CSV/Excel/RDS separately).
 
 Built-in example graphs and CSVs live under [`inst/sample_data/`](inst/sample_data/).
 
@@ -140,12 +140,13 @@ Each node is one canvas object. Important fields:
 | `factor_base`, `factor_levels`, `factor_ordered` | Reference coding; `factor_levels` is newline-separated |
 | `sim_var_kind` | Declared type for unmapped sim: `continuous`, `categorical`, `binary` |
 | `sim_mean`, `sim_sd`, `sim_min`, `sim_max` | Exogenous continuous generative settings |
-| `sim_intercept`, `sim_resid_sd` | Outcome generative settings (logit intercept when binary) |
+| `sim_intercept`, `sim_outcome_sd` | Intercept; continuous DV outcome SD (Simulate backsolves noise; β fallback) |
 | `sim_design_mode` | `inter` / `intra` for factors |
 | `sim_alloc_mode` | `probability` / `exact` |
 | `sim_level_props`, `sim_level_counts` | Encoded level allocation strings |
-| `repeated_measures`, `cluster_column` | Random-intercept DV options |
-| `dv_transform` | Outcome transform id (`none`, …) |
+| `repeated_measures`, `cluster_column`, `rm_slopes` | Clustered / RM DV options (`rm_slopes`: random slopes) |
+| `dv_transform`, `dv_transform_min`, `dv_transform_max` | Outcome transform id (`none`, …) and optional bounds |
+| `outcome_family` | `auto` / `gaussian` / `beta` / `binomial` / `ordinal` |
 | `r_squared`, `r_squared_kind` | Fit diagnostics (often null in a saved project) |
 
 ### Edges
@@ -158,7 +159,8 @@ Each node is one canvas object. Important fields:
 | `to_port` | On × nodes: `a` or `b` |
 | `to_level` | Response category when targeting a split categorical DV |
 | `rel_kind` | Continuous expansion: usually `linear` |
-| `prior_family`, `prior_mean`, `prior_sd` | Expected effect for Simulate / Power / Bayes (`normal` + mean/sd) |
+| `prior_family`, `prior_scale`, `prior_mean`, `prior_sd` | Expected effect (`raw` or `std`); Simulate / Power / Bayes use raw `b`. Null links force means to 0 |
+| `prior_mean2`/`prior_sd2`, `prior_mean3`/`prior_sd3` | Quadratic / cubic Expected terms when `rel_kind` is poly |
 | `status`, `estimate`, `se`, `pvalue`, `estimate_std`, `label` | Fit/display fields (often pending / null when saved) |
 
 Load/save in R with `model_from_json()` / `model_to_json()` (see also the sample JSON above).
@@ -183,9 +185,9 @@ smt_cmd_actions()  # list supported actions
 
 | Mode | What “detection” means | Typical extras |
 |------|------------------------|----------------|
-| **p-values** | Confirmatory links with *p* below α (optional Bonferroni / Holm / BH) | Mark non-significant exploratory links |
-| **AIC/BIC search** | Link in the best IC model; optional **Σw** floor to keep | Full model averaging; null vs confirmatory tables |
-| **Bayesian (brms)** | Decision from HDI / ROPE / pd (and log BF₁₀ on estimates) | Joint or independent equations; MCMC + PPC panels |
+| **p-values** | Confirmatory links with *p* below α (optional Bonferroni / Holm / BH) | Mark unsupported exploratory / null links; confirmatory mute when *p* > α |
+| **Model comparison (AIC/BIC)** | Link in the best IC model; optional **Σw** floor when the reject checkbox is on | Full model averaging; IC “null” = no free exploratory paths (not the Null *link* type) |
+| **Bayesian (brms)** | Decision from HDI / ROPE / pd (and log BF₁₀ on estimates) | Joint residual correlations or independent equations; MCMC + PPC panels |
 
 Final-model **bootstrap** or **plausible values** can be requested after the model is chosen (uncertainty conditional on that selection).
 

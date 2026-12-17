@@ -948,15 +948,6 @@ edge_smooth_layer <- function(rel_kind, y_binary = FALSE) {
   )
 }
 
-#' @keywords internal
-edge_plot_pair_title <- function(from_lab, to_lab, simulated = FALSE) {
-  if (isTRUE(simulated)) {
-    sprintf("simulated %s \u2192 %s", from_lab, to_lab)
-  } else {
-    sprintf("%s \u2192 %s", from_lab, to_lab)
-  }
-}
-
 #' Title for link plots: Conditional / Marginal / Interaction effects
 #' @keywords internal
 edge_plot_effect_title <- function(from_lab, to_lab,

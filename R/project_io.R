@@ -36,10 +36,16 @@ model_from_json <- function(json) {
     "node_kind", "factor_a", "factor_b", "cat_mode",
     "repeated_measures", "cluster_column", "rm_slopes", "dv_transform",
     "factor_base", "factor_ordered", "factor_levels",
-    "sim_mean", "sim_sd", "sim_min", "sim_max", "sim_intercept", "sim_resid_sd",
+    "sim_mean", "sim_sd", "sim_min", "sim_max", "sim_intercept", "sim_outcome_sd",
     "sim_var_kind", "sim_level_props", "sim_level_counts", "sim_design_mode",
-    "sim_alloc_mode"
+    "sim_alloc_mode",
+    "dv_transform_min", "dv_transform_max", "outcome_family"
   )
+  # Legacy project field
+  if ("sim_resid_sd" %in% names(nodes) && !"sim_outcome_sd" %in% names(nodes)) {
+    nodes$sim_outcome_sd <- nodes$sim_resid_sd
+  }
+  if ("sim_resid_sd" %in% names(nodes)) nodes$sim_resid_sd <- NULL
   for (nm in need_n) {
     if (!nm %in% names(nodes)) {
       nodes[[nm]] <- if (nm == "shape") {
@@ -48,8 +54,10 @@ model_from_json <- function(json) {
         NA_real_
       } else if (nm %in% c("sim_mean", "sim_intercept")) {
         0
-      } else if (nm %in% c("sim_sd", "sim_resid_sd")) {
+      } else if (nm %in% c("sim_sd", "sim_outcome_sd")) {
         1
+      } else if (nm %in% c("dv_transform_min", "dv_transform_max")) {
+        NA_real_
       } else if (nm == "cat_mode") {
         "split"
       } else if (nm == "sim_var_kind") {
@@ -62,6 +70,8 @@ model_from_json <- function(json) {
         FALSE
       } else if (nm == "dv_transform") {
         "none"
+      } else if (nm == "outcome_family") {
+        "auto"
       } else {
         NA_character_
       }
@@ -98,6 +108,14 @@ model_from_json <- function(json) {
     allowed_tr <- unname(dv_transform_choices())
     bad_tr <- !nodes$dv_transform %in% allowed_tr
     if (any(bad_tr)) nodes$dv_transform[bad_tr] <- "none"
+    nodes$dv_transform_min <- as.numeric(nodes$dv_transform_min)
+    nodes$dv_transform_max <- as.numeric(nodes$dv_transform_max)
+    nodes$outcome_family <- as.character(nodes$outcome_family)
+    miss_of <- is.na(nodes$outcome_family) | !nzchar(nodes$outcome_family)
+    if (any(miss_of)) nodes$outcome_family[miss_of] <- "auto"
+    allowed_of <- unname(outcome_family_choices())
+    bad_of <- !nodes$outcome_family %in% allowed_of
+    if (any(bad_of)) nodes$outcome_family[bad_of] <- "auto"
     nodes$factor_base <- as.character(nodes$factor_base)
     nodes$factor_ordered <- as.logical(nodes$factor_ordered)
     miss_fo <- is.na(nodes$factor_ordered)
@@ -108,7 +126,7 @@ model_from_json <- function(json) {
     nodes$sim_min <- as.numeric(nodes$sim_min)
     nodes$sim_max <- as.numeric(nodes$sim_max)
     nodes$sim_intercept <- as.numeric(nodes$sim_intercept)
-    nodes$sim_resid_sd <- as.numeric(nodes$sim_resid_sd)
+    nodes$sim_outcome_sd <- as.numeric(nodes$sim_outcome_sd)
     nodes$sim_var_kind <- as.character(nodes$sim_var_kind)
     miss_sk <- is.na(nodes$sim_var_kind) | !nzchar(nodes$sim_var_kind)
     if (any(miss_sk)) nodes$sim_var_kind[miss_sk] <- "continuous"
@@ -153,7 +171,7 @@ model_from_json <- function(json) {
     "id", "from", "to", "type", "level", "to_port", "to_level", "rel_kind", "status",
     "estimate", "se", "pvalue", "estimate_std", "ci_low", "ci_high",
     "includes_zero", "label",
-    "prior_family", "prior_mean", "prior_sd",
+    "prior_family", "prior_scale", "prior_mean", "prior_sd",
     "prior_mean2", "prior_sd2", "prior_mean3", "prior_sd3"
   )
   if (!nrow(edges) || is.null(payload$edges)) {
@@ -171,6 +189,8 @@ model_from_json <- function(json) {
           1
         } else if (nm == "prior_family") {
           "normal"
+        } else if (nm == "prior_scale") {
+          "raw"
         } else if (nm == "status") {
           "pending"
         } else if (nm == "rel_kind") {
@@ -195,6 +215,11 @@ model_from_json <- function(json) {
     edges$prior_mean3 <- as.numeric(edges$prior_mean3)
     edges$prior_sd3 <- as.numeric(edges$prior_sd3)
     edges$prior_family <- as.character(edges$prior_family)
+    edges$prior_scale <- as.character(edges$prior_scale)
+    miss_ps <- is.na(edges$prior_scale) | !nzchar(edges$prior_scale)
+    if (any(miss_ps)) edges$prior_scale[miss_ps] <- "raw"
+    bad_ps <- !edges$prior_scale %in% c("raw", "std")
+    if (any(bad_ps)) edges$prior_scale[bad_ps] <- "raw"
     edges$level <- as.character(edges$level)
     edges$to_port <- as.character(edges$to_port)
     edges$to_level <- as.character(edges$to_level)

@@ -16,7 +16,7 @@
       "sim_mean": 35,
       "sim_sd": 9,
       "sim_intercept": 0,
-      "sim_resid_sd": 1,
+      "sim_outcome_sd": 1,
       "sim_var_kind": "continuous",
       "sim_design_mode": "inter",
       "sim_alloc_mode": "probability"
@@ -38,7 +38,7 @@
       "sim_mean": 0,
       "sim_sd": 1,
       "sim_intercept": 0,
-      "sim_resid_sd": 1,
+      "sim_outcome_sd": 1,
       "sim_var_kind": "binary",
       "sim_level_counts": "Control=5|Treat=5",
       "sim_design_mode": "intra",
@@ -61,7 +61,7 @@
       "sim_mean": 0,
       "sim_sd": 1,
       "sim_intercept": 50,
-      "sim_resid_sd": 5,
+      "sim_outcome_sd": 5,
       "sim_var_kind": "continuous",
       "sim_design_mode": "inter",
       "sim_alloc_mode": "probability"

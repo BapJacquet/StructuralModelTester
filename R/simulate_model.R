@@ -274,12 +274,49 @@ sim_measurement_loading <- function(state, edge_id) {
   if (abs(as.numeric(lam)) <= 1e-12) 1 else as.numeric(lam)
 }
 
+#' Residual noise SD so realized Var(Y) ≈ outcome_sd² given predictor η
+#'
+#' `sim_outcome_sd` is the **target outcome SD**. Noise is
+#' `σ = sqrt(sy² − Var(η))` when structural variance is below the target;
+#' otherwise σ is floored and `overshoot = TRUE` (η is not rescaled, so
+#' Expected raw slopes stay intact).
+#'
+#' @return list(sigma, overshoot, outcome_sd, var_eta)
+#' @keywords internal
+sim_backsolve_noise_sd <- function(eta, outcome_sd, floor = 0.01) {
+  outcome_sd <- as.numeric(outcome_sd)[[1]]
+  if (!is.finite(outcome_sd) || outcome_sd <= 0) outcome_sd <- 1
+  floor <- as.numeric(floor)[[1]]
+  if (!is.finite(floor) || floor < 0) floor <- 0.01
+  eta <- as.numeric(eta)
+  eta <- eta[is.finite(eta)]
+  v <- if (length(eta) >= 2L) stats::var(eta) else 0
+  if (!is.finite(v) || v < 0) v <- 0
+  target_v <- outcome_sd * outcome_sd
+  if (v >= target_v) {
+    return(list(
+      sigma = floor,
+      overshoot = TRUE,
+      outcome_sd = outcome_sd,
+      var_eta = v
+    ))
+  }
+  sigma <- sqrt(target_v - v)
+  if (!is.finite(sigma) || sigma < floor) sigma <- floor
+  list(
+    sigma = as.numeric(sigma),
+    overshoot = FALSE,
+    outcome_sd = outcome_sd,
+    var_eta = v
+  )
+}
+
 #' Generate observed indicators from simulated latent scores
 #'
 #' For each measurement edge `latent → indicator`:
-#' `y = λ · η + ε`, with `λ` from the edge prior and `ε ~ N(0, sim_resid_sd)`
-#' on the indicator node (default 1). Several latents loading on the same
-#' indicator are summed.
+#' `y = λ · η + ε`, with `λ` from the edge prior and noise backsolved so the
+#' indicator's `sim_outcome_sd` is a target outcome SD (default 1). Several
+#' latents loading on the same indicator are summed.
 #'
 #' @return Named list of columns (same shape as `dat`), with indicator columns
 #'   added or replaced.
@@ -324,9 +361,16 @@ sim_generate_measurement_indicators <- function(state, dat) {
     }
     if (!any_lat) next
     sp <- node_sim_params(state, ind_id)
-    resid_sd <- sp$resid_sd
-    if (!is.finite(resid_sd) || resid_sd <= 0) resid_sd <- 1
-    y_draw <- eta_sum + stats::rnorm(n_rows, mean = 0, sd = resid_sd)
+    noise <- sim_backsolve_noise_sd(eta_sum, sp$outcome_sd)
+    if (isTRUE(noise$overshoot) && exists("smt_debug", mode = "function")) {
+      smt_debug(
+        "sim measurement outcome SD overshoot | ind=", ind_id,
+        " sy=", round(noise$outcome_sd, 4),
+        " sd_eta=", round(sqrt(noise$var_eta), 4),
+        " sigma_floor=", noise$sigma
+      )
+    }
+    y_draw <- eta_sum + stats::rnorm(n_rows, mean = 0, sd = noise$sigma)
     dat[[node_sim_column(state, ind_id)]] <- sim_clamp_values(
       y_draw, min = sp$min, max = sp$max
     )
@@ -345,8 +389,8 @@ sim_generate_measurement_indicators <- function(state, dat) {
 #' Structural DVs (topo order): `sim_intercept` + edge prior means × predictors —
 #' unstandardized continuous mains (`b` on mean-centered X), treatment-coded
 #' factor mains, and interaction products coded like the fit (binary 0/1,
-#' continuous centered) — plus N(0, sim_resid_sd) on the outcome scale, then
-#' clamped to the DV's `sim_min` / `sim_max` when set.
+#' continuous centered) — then Gaussian noise backsolved so continuous DVs
+#' hit target outcome SD (`sim_outcome_sd`), then clamped to `sim_min` / `sim_max`.
 #' Measurement indicators (targets of `measurement` edges) are then drawn as
 #' `y = λ · η + ε` from simulated latent scores (`λ` = Expected effect on the
 #' measurement link; unset/0 defaults to 1). They are not independent exogs.
@@ -603,9 +647,17 @@ simulate_path_data <- function(state, n = 500L, seed = 1L) {
         call. = FALSE
       )
     } else {
-      resid_sd <- sp_dv$resid_sd
-      if (!is.finite(resid_sd) || resid_sd <= 0) resid_sd <- 1
-      y_draw <- eta + stats::rnorm(n_rows, mean = 0, sd = resid_sd)
+      # sim_outcome_sd = target outcome SD; backsolve residual noise from Var(η)
+      noise <- sim_backsolve_noise_sd(eta, sp_dv$outcome_sd)
+      if (isTRUE(noise$overshoot) && exists("smt_debug", mode = "function")) {
+        smt_debug(
+          "sim DV outcome SD overshoot | dv=", dv_nm,
+          " sy=", round(noise$outcome_sd, 4),
+          " sd_eta=", round(sqrt(noise$var_eta), 4),
+          " sigma_floor=", noise$sigma
+        )
+      }
+      y_draw <- eta + stats::rnorm(n_rows, mean = 0, sd = noise$sigma)
       dat[[dv_nm]] <- sim_clamp_values(y_draw, min = sp_dv$min, max = sp_dv$max)
     }
   }
@@ -830,25 +882,3 @@ pick_plot_data_for_nodes <- function(state, analysis, sim, node_ids,
   )
 }
 
-#' Prefer analysis columns when present; else simulated data for an edge pair
-#' @keywords internal
-pick_edge_plot_data <- function(analysis, sim, from_col, to_col) {
-  # Legacy helper: column names only (no mapping check). Prefer pick_plot_data_for_nodes.
-  cols <- c(from_col, to_col)
-  cols <- unique(as.character(cols))
-  cols <- cols[!is.na(cols) & nzchar(cols)]
-  col_ok <- function(dat, col) {
-    !is.null(dat) && col %in% names(dat) && sum(!is.na(dat[[col]])) > 0L
-  }
-  if (length(cols) && all(vapply(cols, function(c) col_ok(analysis, c), logical(1)))) {
-    return(list(data = analysis, simulated = FALSE))
-  }
-  if (length(cols) && all(vapply(cols, function(c) col_ok(sim, c), logical(1)))) {
-    return(list(data = sim, simulated = TRUE))
-  }
-  list(
-    data = NULL,
-    simulated = FALSE,
-    reason = "Load data or run Simulate to plot this link."
-  )
-}

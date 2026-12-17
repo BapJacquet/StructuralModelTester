@@ -79,8 +79,8 @@ smt_field_help_topics <- function() {
         list(
           label = "Bayesian (brms)",
           summary = paste(
-            "Stan sampling with normal priors from Expected effects (raw b ± SD;",
-            "optional standardized β entry in the Expected effects modal).",
+            "Stan sampling with normal priors from Expected effects (stored as",
+            "raw b or standardized β; always applied as raw b).",
             "Reports posterior mean, HDI, pd, ROPE, and log BF10."
           ),
           pros = c(
@@ -112,20 +112,46 @@ smt_field_help_topics <- function() {
         )
       )
     ),
-    mark_nonsig = list(
-      title = "Mark unsupported exploratory links",
+    alpha = list(
+      title = "α (p-value threshold)",
       lead = paste(
-        "When enabled, exploratory links that fail the framework’s support rule",
-        "are dashed on the canvas and treated as unsupported for power / reporting.",
-        "Confirmatory links are never removed by this toggle."
+        "Threshold used after confirmatory multiplicity adjustment.",
+        "Confirmatory links with p > α stay in the model but are muted (gray)",
+        "on the canvas. Exploratory links with p > α can be dashed when marking",
+        "is on. Null links (predicted absence) are rejected when p < α and",
+        "marking is on. Power Monte Carlo uses the same α for confirmatory",
+        "detection counts."
+      ),
+      options = list(
+        list(
+          label = "0.05 (default)",
+          summary = "Conventional two-sided Type I rate per confirmatory test (before / after adjustment).",
+          pros = c("Familiar reporting threshold."),
+          cons = c("With many confirmatory links, family-wise error still needs a multiplicity correction.")
+        ),
+        list(
+          label = "Stricter (e.g. 0.01)",
+          summary = "Harder to keep confirmatory links vivid / reject null links.",
+          pros = c("Fewer spuriously vivid confirmatory paths."),
+          cons = c("Lower power for true effects.")
+        )
+      )
+    ),
+    mark_nonsig = list(
+      title = "Mark unsupported exploratory / null links",
+      lead = paste(
+        "When enabled (p-values or Bayesian), exploratory links that fail the",
+        "framework’s support rule are dashed, and null links whose data reject",
+        "predicted absence are dashed. Confirmatory links are never excluded by",
+        "this toggle (they may still be muted by α / ROPE)."
       ),
       options = list(
         list(
           label = "On",
-          summary = "Auto-mark exploratory links that lack support after Run.",
+          summary = "Auto-dash weak exploratory paths and rejected null paths after Run.",
           pros = c(
             "Keeps the canvas honest about weak exploratory paths.",
-            "Aligns power “detection” with what you would retain."
+            "Makes rejected null hypotheses visible."
           ),
           cons = c(
             "A dashed link can still be scientifically interesting — marking is a filter, not proof of absence."
@@ -133,14 +159,16 @@ smt_field_help_topics <- function() {
         ),
         list(
           label = "Off",
-          summary = "Keep all exploratory estimates visible regardless of support.",
+          summary = "Keep exploratory and null estimates visible regardless of support.",
           pros = c("Useful while exploring or teaching before pruning."),
           cons = c("Easy to over-interpret unsupported exploratory paths.")
         )
       ),
       note = paste(
-        "p-values: unsupported when p > α.",
-        "Bayesian: unsupported when the HDI is not entirely outside the ROPE."
+        "p-values: exploratory unsupported when p > α; null rejected when p < α.",
+        "Bayesian: exploratory unsupported when the HDI is not entirely outside the ROPE;",
+        "null rejected when ROPE rejects absence.",
+        "Power detection always uses confirmatory hits only (this toggle does not change power)."
       )
     ),
     conf_p_adjust = list(
@@ -202,7 +230,7 @@ smt_field_help_topics <- function() {
           )
         ),
         list(
-          label = "Joint (multivariate)",
+          label = "Joint (residual correlations)",
           summary = paste(
             "One multivariate gaussian model for all continuous outcomes.",
             "Residual correlations are used when DVs are siblings only;",
@@ -433,18 +461,20 @@ smt_field_help_topics <- function() {
       lead = paste(
         "When enabled, confirmatory and exploratory links below Min Σw are dashed,",
         "and null links with Σw ≥ Min Σw (effect often selected) are marked rejected.",
-        "Null links with Σw ≤ 1 − Min Σw stay supported."
+        "Null links with Σw ≤ 1 − Min Σw stay supported.",
+        "Power analysis in search mode applies the same Min Σw floor only when this",
+        "checkbox is on; otherwise detection counts inclusion without a Σw gate."
       ),
       options = list(
         list(
           label = "On",
-          summary = "Apply the Σw gate to the canvas and detection rules.",
+          summary = "Apply the Σw gate to the canvas, reporting, and search-mode power.",
           pros = c("Consistent pruning rule across links.", "Symmetric null vs effect bars."),
           cons = c("A confirmatory link can be marked unsupported if Σw is low.")
         ),
         list(
           label = "Off",
-          summary = "Show estimates even when Σw is below the threshold.",
+          summary = "Show estimates even when Σw is below the threshold; power ignores Min Σw.",
           pros = c("Useful to inspect borderline links."),
           cons = c("Easy to read dashed-worthy links as retained.")
         )
@@ -759,14 +789,14 @@ path_coefficients_column_help_catalog <- function() {
     `Σw` = list(
       summary = paste(
         "Sum of Akaike/BIC weights of candidate models that include this link",
-        "(AIC/BIC search only)."
+        "(Model comparison / AIC/BIC only)."
       ),
       details = c(
         "Each model’s weight is proportional to exp(−½ ΔIC); Σw adds those weights over models containing the edge.",
         "1 ≈ the link is in (almost) every plausible model; near 0 ≈ rarely selected.",
         "Always-included fixed/measurement links are not the usual Σw story — focus on confirmatory/exploratory/null free paths.",
         "Null links use the symmetric gate: supported when Σw ≤ 1 − Min Σw; rejected when Σw ≥ Min Σw.",
-        "Shown for searched links in place of p (AIC/BIC Run).",
+        "Shown for searched links in place of p (Model comparison Run).",
         "via M: joint Σw = sum of weights of models that include both constituent edges.",
         "total: Σw of models with the direct edge or any complete via chain.",
         "With model averaging on, via/total Estimates are full averages of a×b (and c′+Σa×b), absent → 0."

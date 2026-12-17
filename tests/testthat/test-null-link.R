@@ -1,4 +1,4 @@
-test_that("null links lock Expected means at 0 and skip prior inspector", {
+test_that("null links lock Expected means at 0 and stay out of expected-effects list", {
   st <- StructuralModelTester:::empty_model_state()
   st <- StructuralModelTester:::add_node(st, "X", observed_column = "X")
   st <- StructuralModelTester:::add_node(st, "Y", observed_column = "Y")

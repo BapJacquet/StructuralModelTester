@@ -91,7 +91,7 @@ test_that("simulate quadratic edge applies linear and squared priors", {
   st <- StructuralModelTester:::set_node_sim_var_kind(st, "Y", "continuous")
   st <- StructuralModelTester:::set_node_sim_exogenous(st, "X", mean = 0, sd = 1)
   st <- StructuralModelTester:::set_node_sim_intercept(st, "Y", intercept = 0)
-  st <- StructuralModelTester:::set_node_sim_resid_sd(st, "Y", resid_sd = 1e-6)
+  st <- StructuralModelTester:::set_node_sim_outcome_sd(st, "Y", outcome_sd = 1e-6)
   st <- StructuralModelTester:::add_edge(st, "X", "Y", type = "confirmatory")
   eid <- st$edges$id[[1]]
   st <- StructuralModelTester:::set_edge_rel_kind(st, eid, "quadratic")

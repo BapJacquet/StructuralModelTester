@@ -7,7 +7,7 @@ test_that("run_confirmatory_power_at_n evaluates a single N", {
   st <- set_edge_prior(st, eid, mean = 0.5, sd = 0.2)
   st <- set_node_sim_exogenous(st, "X", mean = 0, sd = 1)
   st <- set_node_sim_intercept(st, "Y", intercept = 0)
-  st <- set_node_sim_resid_sd(st, "Y", resid_sd = 1)
+  st <- set_node_sim_outcome_sd(st, "Y", outcome_sd = 1)
   st <- set_node_sim_var_kind(st, "X", "continuous")
   st <- set_node_sim_var_kind(st, "Y", "continuous")
 
@@ -42,8 +42,6 @@ test_that("run_confirmatory_power_at_n evaluates a single N", {
   expect_match(ui_html, "false det", ignore.case = TRUE)
   expect_false(grepl("N\\*", ui_html))
 
-  summary_ui <- smt_power_at_n_summary_ui(pw)
-  expect_true(!is.null(summary_ui))
   offer <- smt_power_at_n_offer_modal(n = 40L, n_conf = 1L, reps = 12L)
   expect_true(inherits(offer, "shiny.tag") || inherits(offer, "shiny.tag.list"))
 })

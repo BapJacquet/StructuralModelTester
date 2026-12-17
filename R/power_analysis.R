@@ -111,14 +111,6 @@ power_n_bounds <- function(n_max, n_low = 4L) {
   sort(unique(as.integer(c(lows, n_max))))
 }
 
-#' @rdname power_n_bounds
-#' @keywords internal
-power_n_grid <- function(n_max, n_points = 7L) {
-  # Compatibility alias: prefer low-anchor grid over a dense uniform grid.
-  n_low <- max(1L, as.integer(n_points) - 1L)
-  power_n_bounds(n_max, n_low = n_low)
-}
-
 #' Confirmatory analyzable edge ids used as the power target
 #'
 #' Measurement links are never power targets (they only feed the sim DGP /
@@ -144,16 +136,18 @@ confirmatory_zero_prior_edge_ids <- function(state, conf_ids = NULL) {
   }, logical(1))]
 }
 
-#' Snapshot of generative residual SD for confirmatory-target DVs
+#' Snapshot of generative outcome SD for confirmatory-target DVs
 #'
-#' @return data.frame with columns `id`, `label`, `resid_sd`, `kind`
+#' Values come from `sim_outcome_sd` on continuous DVs.
+#'
+#' @return data.frame with columns `id`, `label`, `outcome_sd`, `kind`
 #'   (possibly 0 rows).
 #' @keywords internal
-power_dv_residuals_snapshot <- function(state, conf_ids = NULL) {
+power_dv_outcome_sd_snapshot <- function(state, conf_ids = NULL) {
   empty <- data.frame(
     id = character(),
     label = character(),
-    resid_sd = numeric(),
+    outcome_sd = numeric(),
     kind = character(),
     stringsAsFactors = FALSE
   )
@@ -177,7 +171,7 @@ power_dv_residuals_snapshot <- function(state, conf_ids = NULL) {
     data.frame(
       id = id,
       label = as.character(lab),
-      resid_sd = as.numeric(sp$resid_sd),
+      outcome_sd = as.numeric(sp$outcome_sd),
       kind = as.character(kind),
       stringsAsFactors = FALSE
     )
@@ -687,8 +681,13 @@ state_with_null_confirmatory <- function(state, conf_ids = NULL) {
   state <- ensure_edge_priors(state)
   if (is.null(conf_ids)) conf_ids <- confirmatory_power_edge_ids(state)
   for (eid in conf_ids) {
-    pr <- edge_prior(state, eid)
-    state <- set_edge_prior(state, eid, mean = 0, sd = pr$sd, family = pr$family)
+    entered <- edge_prior_entered(state, eid)
+    state <- set_edge_prior(
+      state, eid,
+      mean = 0, sd = entered$sd, family = entered$family,
+      mean2 = 0, mean3 = 0,
+      scale = entered$scale
+    )
   }
   state
 }
@@ -710,12 +709,6 @@ confirmatory_detection_hits_pvalue <- function(fit_res, conf_ids, alpha = 0.05) 
     if (is.finite(pv) && pv < alpha) hits[[eid]] <- 1L
   }
   hits
-}
-
-#' Count confirmatory links detected under a p-value fit
-#' @keywords internal
-confirmatory_detection_count_pvalue <- function(fit_res, conf_ids, alpha = 0.05) {
-  as.integer(sum(confirmatory_detection_hits_pvalue(fit_res, conf_ids, alpha = alpha)))
 }
 
 #' Per-link detection hits under AIC/BIC search (0/1, named by edge id)
@@ -744,15 +737,6 @@ confirmatory_detection_hits_search <- function(fit_res, conf_ids,
     if (is.finite(ws) && ws >= min_weight) hits[[eid]] <- 1L
   }
   hits
-}
-
-#' Count confirmatory links included in the AIC/BIC best model
-#' @keywords internal
-confirmatory_detection_count_search <- function(fit_res, conf_ids,
-                                               min_weight = 0) {
-  as.integer(sum(confirmatory_detection_hits_search(
-    fit_res, conf_ids, min_weight = min_weight
-  )))
 }
 
 #' One Monte Carlo replication: simulate, fit, per-link detection hits
@@ -811,23 +795,6 @@ power_one_replication_hits <- function(state, n, seed, conf_ids,
     }
     empty
   })
-}
-
-#' One Monte Carlo replication: count of confirmatory detections
-#' @keywords internal
-power_one_replication_count <- function(state, n, seed, conf_ids,
-                                        mode = c("pvalue", "search"),
-                                        alpha = 0.05,
-                                        criterion = c("aic", "bic"),
-                                        conf_adjust = c("holm", "none", "bonferroni", "BH"),
-                                        min_weight = 0,
-                                        latent_score_method = "own") {
-  as.integer(sum(power_one_replication_hits(
-    state, n = n, seed = seed, conf_ids = conf_ids,
-    mode = mode, alpha = alpha, criterion = criterion,
-    conf_adjust = conf_adjust, min_weight = min_weight,
-    latent_score_method = latent_score_method
-  )))
 }
 
 #' Wilson score CI for a Monte Carlo binomial rate
@@ -1511,10 +1478,12 @@ power_eval_and_merge <- function(state, null_state, n_vals, n_reps, seed,
   )
 }
 
-#' Quick Monte Carlo power + FDR at one sample size (e.g. data N)
+#' Quick Monte Carlo power + false-detection rates at one sample size (e.g. data N)
 #'
 #' Thin wrapper around [run_confirmatory_power()] with a single-N grid and no
 #' N* refinement — meant for a post-Run check, not sample-size planning.
+#' (Internal column/object names still use `fdr` for historical reasons; this is
+#' not Benjamini–Hochberg FDR.)
 #' @keywords internal
 run_confirmatory_power_at_n <- function(state, n, n_reps = 80L, seed = 1L,
                                         mode = c("pvalue", "search"),
@@ -1593,7 +1562,7 @@ smt_power_at_n_offer_modal <- function(n, n_conf = 1L, reps = 80L) {
             paste(
               "Estimate detection power and false-detection risk for your %d",
               "confirmatory hypothesis(es) at N = %s (your current data),",
-              "using Expected b and residual SDs (%d Monte Carlo replications)."
+              "using Expected b and outcome SDs (%d Monte Carlo replications)."
             ),
             n_conf,
             format(n, big.mark = ","),
@@ -1605,33 +1574,6 @@ smt_power_at_n_offer_modal <- function(n, n_conf = 1L, reps = 80L) {
         "This is a single-N check, not a full N* curve. Use Run power… when you ",
         "want recommended sample size. Bayesian Framework is not supported here."
       )
-    )
-  )
-}
-
-#' Compact Results summary for a quick power-at-N check
-#'
-#' Rates are shown on the Hypotheses section; this standalone block is unused
-#' (kept for callers / tests that still invoke it).
-#' @keywords internal
-smt_power_at_n_summary_ui <- function(pw) {
-  hyp <- smt_power_at_n_hypothesis_rates(pw)
-  if (is.null(hyp)) return(NULL)
-  shiny::div(
-    class = "smt-power-at-n-summary",
-    shiny::div(
-      class = "smt-power-at-n-summary-head",
-      shiny::tags$strong(sprintf(
-        "Power at N = %s",
-        format(as.integer(hyp$n), big.mark = ",")
-      )),
-      if (nzchar(hyp$metrics %||% "")) {
-        shiny::span(class = "smt-power-at-n-metrics", paste0(" · ", hyp$metrics))
-      }
-    ),
-    shiny::helpText(
-      "Shown next to each hypothesis (power and per-link false detection). ",
-      "Open Run power… for an N* curve."
     )
   )
 }
@@ -1875,7 +1817,7 @@ run_confirmatory_power <- function(state, n_max = NULL, n_reps = 100L, seed = 1L
     n_steps = n_steps,
     n_cap = n_cap,
     n_cap_hit = isTRUE(n_cap_hit),
-    dv_residuals = power_dv_residuals_snapshot(state, conf_ids = conf_ids)
+    dv_outcome_sds = power_dv_outcome_sd_snapshot(state, conf_ids = conf_ids)
   )
 }
 
@@ -2237,18 +2179,6 @@ smt_power_edge_rates_at_n <- function(pw, n = NULL) {
   sub
 }
 
-#' Links with per-edge curve power below a threshold at the reference N
-#' @keywords internal
-smt_power_hard_edges <- function(pw, threshold = 0.8, n = NULL) {
-  sub <- smt_power_edge_summary(pw, threshold = threshold, n_ref = n)
-  if (is.null(sub) || !nrow(sub)) return(NULL)
-  hard <- sub[is.finite(sub$power) & sub$power < threshold, , drop = FALSE]
-  if (!nrow(hard)) return(NULL)
-  attr(hard, "n") <- attr(sub, "n_ref")
-  attr(hard, "threshold") <- threshold
-  hard
-}
-
 #' Format a per-link N* for display
 #' @keywords internal
 smt_format_edge_nstar <- function(n_star, n_cap = NULL, capped = FALSE) {
@@ -2360,23 +2290,23 @@ smt_power_edge_rates_ui <- function(pw, compact = FALSE, threshold = 0.8) {
       class = "smt-muted smt-power-edge-hint",
       "Power % and per-link N* from the fitted curves (power ≥ 80% per link).",
       if (nrow(hard)) {
-        " Raise expected |b|, reduce residual noise, or increase Max sample / Samples."
+        " Raise expected |b|, lower Outcome SD (more signal), or increase Max sample / Samples."
       }
     )
   )
 }
 
-#' UI listing DV generative residual SDs for power
+#' UI listing DV generative outcome SDs for power
 #'
-#' Prefers a run snapshot (`pw$dv_residuals`); otherwise builds from `state`.
+#' Prefers a run snapshot (`pw$dv_outcome_sds`); otherwise builds from `state`.
 #' @keywords internal
-smt_power_dv_resid_ui <- function(pw = NULL, state = NULL, compact = FALSE) {
+smt_power_dv_outcome_sd_ui <- function(pw = NULL, state = NULL, compact = FALSE) {
   df <- NULL
-  if (!is.null(pw) && !is.null(pw$dv_residuals) &&
-        is.data.frame(pw$dv_residuals) && nrow(pw$dv_residuals)) {
-    df <- pw$dv_residuals
+  if (!is.null(pw) && !is.null(pw$dv_outcome_sds) &&
+        is.data.frame(pw$dv_outcome_sds) && nrow(pw$dv_outcome_sds)) {
+    df <- pw$dv_outcome_sds
   } else if (!is.null(state)) {
-    df <- power_dv_residuals_snapshot(state)
+    df <- power_dv_outcome_sd_snapshot(state)
   }
   if (is.null(df) || !nrow(df)) return(NULL)
 
@@ -2386,15 +2316,15 @@ smt_power_dv_resid_ui <- function(pw = NULL, state = NULL, compact = FALSE) {
       lab <- as.character(df$id[[i]])
     }
     kind <- as.character(df$kind[[i]] %||% "continuous")
-    sd_val <- as.numeric(df$resid_sd[[i]])
+    sd_val <- as.numeric(df$outcome_sd[[i]])
     if (identical(kind, "binary")) {
-      sd_txt <- "SD(\u03b5) unused (logistic)"
+      sd_txt <- "Outcome SD unused (logistic)"
     } else if (identical(kind, "categorical")) {
-      sd_txt <- "SD(\u03b5) unused (categorical)"
+      sd_txt <- "Outcome SD unused (categorical)"
     } else if (is.finite(sd_val)) {
-      sd_txt <- sprintf("SD(\u03b5) = %.2f", sd_val)
+      sd_txt <- sprintf("Outcome SD = %.2f", sd_val)
     } else {
-      sd_txt <- "SD(\u03b5) unset"
+      sd_txt <- "Outcome SD unset"
     }
     shiny::tags$li(
       shiny::span(class = "smt-power-target-lab", lab),
@@ -2403,14 +2333,14 @@ smt_power_dv_resid_ui <- function(pw = NULL, state = NULL, compact = FALSE) {
   })
 
   head_lab <- if (isTRUE(compact)) {
-    "DV residual SD"
+    "DV outcome SD"
   } else {
-    sprintf("DV residual SD (%d)", nrow(df))
+    sprintf("DV outcome SD (%d)", nrow(df))
   }
   shiny::div(
     class = paste(
-      "smt-power-targets smt-power-dv-resid",
-      if (isTRUE(compact)) "smt-power-dv-resid-compact" else NULL
+      "smt-power-targets smt-power-dv-outcome-sd",
+      if (isTRUE(compact)) "smt-power-dv-outcome-sd-compact" else NULL
     ),
     shiny::div(
       class = "smt-power-targets-head",
@@ -2420,7 +2350,7 @@ smt_power_dv_resid_ui <- function(pw = NULL, state = NULL, compact = FALSE) {
     if (!isTRUE(compact)) {
       shiny::div(
         class = "smt-muted smt-power-edge-hint",
-        "Generative residual noise on confirmatory-target DVs (inspector SD(\u03b5))."
+        "Target outcome SD on confirmatory-target DVs (Simulation panel / DV inspector)."
       )
     }
   )
@@ -2439,7 +2369,7 @@ smt_power_recommend_ui <- function(pw, compact = FALSE) {
   }
   n_cap <- pw$n_cap %||% attr(pw$power, "n_cap")
   edge_ui <- smt_power_edge_rates_ui(pw, compact = compact)
-  resid_ui <- smt_power_dv_resid_ui(pw = pw, compact = compact)
+  outcome_sd_ui <- smt_power_dv_outcome_sd_ui(pw = pw, compact = compact)
   if (!is.null(rec) && length(rec) == 1L && is.finite(rec)) {
     metrics <- format_power_metrics_at_n(pw$power, pw$fdr, rec)
     detail <- if (nzchar(metrics)) paste0(" — ", metrics, ".") else ""
@@ -2452,7 +2382,7 @@ smt_power_recommend_ui <- function(pw, compact = FALSE) {
           shiny::span(class = "smt-muted", " · open Run power… for plots")
         ),
         edge_ui,
-        resid_ui
+        outcome_sd_ui
       ))
     }
     return(shiny::tagList(
@@ -2462,7 +2392,7 @@ smt_power_recommend_ui <- function(pw, compact = FALSE) {
         shiny::span(detail)
       ),
       edge_ui,
-      resid_ui
+      outcome_sd_ui
     ))
   }
   if (isTRUE(pw$n_cap_hit) || isTRUE(attr(pw$power, "n_cap_hit"))) {
@@ -2480,7 +2410,7 @@ smt_power_recommend_ui <- function(pw, compact = FALSE) {
           shiny::span(class = "smt-muted", " · open Run power… for details")
         ),
         edge_ui,
-        resid_ui
+        outcome_sd_ui
       ))
     }
     return(shiny::tagList(
@@ -2490,7 +2420,7 @@ smt_power_recommend_ui <- function(pw, compact = FALSE) {
         shiny::span(paste0(msg, " Raise Max sample or effect sizes for ", rule_txt, "."))
       ),
       edge_ui,
-      resid_ui
+      outcome_sd_ui
     ))
   }
   if (isTRUE(compact)) {
@@ -2501,7 +2431,7 @@ smt_power_recommend_ui <- function(pw, compact = FALSE) {
         shiny::span(class = "smt-muted", " · open Run power… for details")
       ),
       edge_ui,
-      resid_ui
+      outcome_sd_ui
     ))
   }
   shiny::tagList(
@@ -2514,7 +2444,7 @@ smt_power_recommend_ui <- function(pw, compact = FALSE) {
       ))
     ),
     edge_ui,
-    resid_ui
+    outcome_sd_ui
   )
 }
 
@@ -2537,7 +2467,7 @@ smt_power_targets_ui <- function(state) {
         shiny::tags$strong("No confirmatory structural links."),
         shiny::actionButton(
           "open_expected_effects_from_power",
-          "Define expected effects\u2026",
+          "Expected effects\u2026",
           class = "smt-btn smt-btn-small smt-power-targets-edit"
         )
       ),
@@ -2548,11 +2478,21 @@ smt_power_targets_ui <- function(state) {
   labs <- confirmatory_edge_warning_labels(state, conf_ids)
   items <- lapply(seq_along(conf_ids), function(i) {
     eid <- conf_ids[[i]]
+    entered <- edge_prior_entered(state, eid)
     pr <- edge_prior(state, eid)
     m <- pr$mean
     s <- pr$sd
     is_zero <- eid %in% zero_ids
-    b_txt <- if (is.finite(m) && is.finite(s)) {
+    b_txt <- if (identical(entered$scale, "std") && is.finite(entered$mean)) {
+      if (is.finite(m)) {
+        sprintf(
+          "entered \u03B2 = %.2f \u2192 b \u2248 %.2f",
+          entered$mean, m
+        )
+      } else {
+        sprintf("entered \u03B2 = %.2f", entered$mean)
+      }
+    } else if (is.finite(m) && is.finite(s)) {
       sprintf("expected b = %.2f \u00b1 %.2f", m, s)
     } else if (is.finite(m)) {
       sprintf("expected b = %.2f", m)
@@ -2586,7 +2526,7 @@ smt_power_targets_ui <- function(state) {
       },
       shiny::actionButton(
         "open_expected_effects_from_power",
-        "Define expected effects\u2026",
+        "Expected effects\u2026",
         class = "smt-btn smt-btn-small smt-power-targets-edit"
       )
     ),
@@ -2601,7 +2541,7 @@ smt_power_modal <- function(reps = 100L,
                             n_cap = 1000L,
                             sim_n = 500L,
                             targets_ui = NULL,
-                            dv_resid_ui = NULL) {
+                            dv_outcome_sd_ui = NULL) {
   reps <- as.integer(reps %||% 100L)
   steps <- as.integer(steps %||% 3L)
   n_cap <- as.integer(n_cap %||% 1000L)
@@ -2634,13 +2574,13 @@ smt_power_modal <- function(reps = 100L,
         shiny::p(
           class = "smt-power-modal-lead",
           sprintf(
-            "Monte Carlo detection curve for confirmatory links. Uses Samples = %s from the Simulation panel (seed, residual SD) and Expected effects (Define expected effects\u2026; raw b means).",
+            "Monte Carlo detection curve for confirmatory links. Uses Samples = %s from the Simulation panel (seed, outcome SD) and Expected effects (Expected effects\u2026; raw b means).",
             format(sim_n, big.mark = ",")
           )
         )
       ),
       targets_ui %||% NULL,
-      dv_resid_ui %||% NULL,
+      dv_outcome_sd_ui %||% NULL,
       shiny::div(
         class = "smt-power-modal-fields",
         shiny::numericInput(

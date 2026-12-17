@@ -1,4 +1,4 @@
-#' AIC/BIC search over non-fixed edges
+#' Model comparison (AIC/BIC) over non-fixed edges
 #'
 #' Only **fixed** (+ measurement) edges are always included. Confirmatory and
 #' exploratory edges are searched over (all subsets, including the empty /
@@ -356,10 +356,7 @@ build_best_vs_confirmatory <- function(comparison, criterion = "bic",
 
 #' Sum of Akaike/BIC weights over models that include each edge
 #' @keywords internal
-edge_weight_sums <- function(comparison, always_ids = character(), free_ids = character(),
-                             explor_ids = NULL) {
-  # explor_ids kept as deprecated alias
-  if (!is.null(explor_ids) && !length(free_ids)) free_ids <- explor_ids
+edge_weight_sums <- function(comparison, always_ids = character(), free_ids = character()) {
   ids <- unique(c(always_ids, free_ids))
   sums <- setNames(rep(0, length(ids)), ids)
   if (is.null(comparison) || !nrow(comparison) || !length(ids)) return(sums)

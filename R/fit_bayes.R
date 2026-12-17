@@ -315,16 +315,14 @@ edge_normal_prior <- function(state, preds, meta) {
   if (!is.finite(degree) || degree < 1L) degree <- 1L
   if (degree > 3L) degree <- 3L
   erow <- match_prior_edge(state, preds, meta)
-  pull <- function(mean_col, sd_col) {
-    m <- if (!is.null(erow) && mean_col %in% names(erow)) as.numeric(erow[[mean_col]][[1]]) else 0
-    s <- if (!is.null(erow) && sd_col %in% names(erow)) as.numeric(erow[[sd_col]][[1]]) else 1
-    if (!is.finite(m)) m <- 0
-    if (!is.finite(s) || s <= 0) s <- 1
-    list(mean = m, sd = s)
+  if (is.null(erow) || !nrow(erow)) {
+    return(list(mean = 0, sd = 1))
   }
-  if (degree <= 1L) return(pull("prior_mean", "prior_sd"))
-  if (degree == 2L) return(pull("prior_mean2", "prior_sd2"))
-  pull("prior_mean3", "prior_sd3")
+  # Always raw b for Stan (infer from β when prior_scale == "std")
+  pr <- edge_prior(state, erow$id[[1]])
+  if (degree <= 1L) return(list(mean = pr$mean, sd = pr$sd))
+  if (degree == 2L) return(list(mean = pr$mean2, sd = pr$sd2))
+  list(mean = pr$mean3, sd = pr$sd3)
 }
 
 #' Write normal slope priors into a `get_prior()` table

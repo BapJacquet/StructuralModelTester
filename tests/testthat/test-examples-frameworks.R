@@ -1,5 +1,5 @@
 # Cross-check every built-in example: link plots before/after analysis under
-# p-values, AIC/BIC search, and Bayesian frameworks, plus results + diagnostics.
+# p-values, Model comparison (AIC/BIC), and Bayesian frameworks, plus results + diagnostics.
 
 example_ids <- vapply(
   StructuralModelTester:::smt_examples_catalog(),
@@ -55,7 +55,7 @@ for (ex_id in example_ids) {
       expect_smt_residual_diagnostics(res, info = paste(id, "pvalue"))
     })
 
-    test_that(sprintf("example '%s': AIC/BIC search results, plots, residuals", id), {
+    test_that(sprintf("example '%s': Model comparison (AIC/BIC) results, plots, residuals", id), {
       bun <- smt_example_bundle(id)
       res <- suppressWarnings(
         StructuralModelTester:::fit_aic_bic_search(

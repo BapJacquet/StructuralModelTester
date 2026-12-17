@@ -69,8 +69,9 @@ expected_effect_scales <- function(state, data, edge_id) {
     sy <- stats::sd(as.numeric(data[[y_col]]), na.rm = TRUE)
   }
   if (!is.finite(sy) || sy <= 0) {
+    # Fallback: DV sim knob is target outcome SD (not residual noise)
     spy <- node_sim_params(state, to_id)
-    sy <- if (is.finite(spy$resid_sd) && spy$resid_sd > 0) spy$resid_sd else 1
+    sy <- if (is.finite(spy$outcome_sd) && spy$outcome_sd > 0) spy$outcome_sd else 1
   }
 
   list(
@@ -180,14 +181,19 @@ expected_effect_preview_plot <- function(state, data, edge_id, prior = NULL) {
   if (!is.finite(a)) {
     a <- if (sc$y_family %in% c("binomial", "beta")) 0 else 0
   }
-  resid <- spy$resid_sd
-  if (!is.finite(resid) || resid <= 0) resid <- 1
+  # Knob is target outcome SD; ribbon uses implied residual σ
+  sy_target <- spy$outcome_sd
+  if (!is.finite(sy_target) || sy_target <= 0) sy_target <- sc$sy
+  if (!is.finite(sy_target) || sy_target <= 0) sy_target <- 1
 
   x_kind <- sc$x_kind
   y_fam <- sc$y_family
   title <- sprintf("Expected: %s \u2192 %s", sc$x_lab, sc$y_lab)
 
   if (identical(x_kind, "categorical") || identical(x_kind, "binary")) {
+    # Explained ≈ b² · sx² for a 0/1 contrast SD
+    explained <- (b * sc$sx)^2
+    resid <- sqrt(max(sy_target^2 - explained, 0.01^2))
     return(expected_effect_preview_categorical(
       sc = sc, a = a, b = b, y_fam = y_fam, title = title, resid = resid
     ))
@@ -208,6 +214,8 @@ expected_effect_preview_plot <- function(state, data, edge_id, prior = NULL) {
     if (deg >= 2L) eta <- eta + b2 * xc^2
     if (deg >= 3L) eta <- eta + b3 * xc^3
   }
+  noise <- sim_backsolve_noise_sd(eta, sy_target)
+  resid <- noise$sigma
 
   if (identical(y_fam, "binomial")) {
     y <- stats::plogis(eta)
@@ -272,7 +280,10 @@ expected_effect_preview_plot <- function(state, data, edge_id, prior = NULL) {
       ggplot2::geom_line(color = "#5B2C8B", linewidth = 1.1) +
       ggplot2::labs(
         title = title,
-        subtitle = sprintf("Mean \u00b1 residual SD (%.2f); no sampling", resid),
+        subtitle = sprintf(
+          "Mean \u00b1 implied residual SD (%.2f); outcome SD = %.2f; no sampling",
+          resid, sy_target
+        ),
         x = sc$x_lab,
         y = sc$y_lab
       )
@@ -329,7 +340,10 @@ expected_effect_preview_categorical <- function(sc, a, b, y_fam, title, resid) {
       ) +
       ggplot2::labs(
         title = title,
-        subtitle = sprintf("Group means \u00b1 residual SD (%.2f); no sampling", resid),
+        subtitle = sprintf(
+          "Group means \u00b1 implied residual SD (%.2f); no sampling",
+          resid
+        ),
         x = sc$x_lab,
         y = sc$y_lab
       )
@@ -416,9 +430,9 @@ smt_expected_effects_modal <- function(edge_choices,
         shiny::h3("Expected effects"),
         shiny::p(
           class = "smt-effects-modal-lead",
-          "Set unstandardized slopes used by Simulate and confirmatory power, ",
-          "and as normal priors under Bayesian Run. Switch to standardized \u03B2 ",
-          "to enter effects on an SD-scaled metric (converted using data/sim SDs)."
+          "Enter slopes as raw b or standardized \u03B2 — Apply stores whichever scale ",
+          "you are editing; the other is inferred from data/sim SDs (sx, sy). ",
+          "Simulate, power, and Bayesian priors always use raw b."
         )
       ),
       shiny::div(
