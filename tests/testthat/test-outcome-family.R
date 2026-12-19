@@ -314,6 +314,10 @@ test_that("beta interaction overlays use logit link, not identity", {
     "logit"
   )
   expect_equal(
+    StructuralModelTester:::edge_plot_effect_link(y_family = "Beta"),
+    "logit"
+  )
+  expect_equal(
     StructuralModelTester:::edge_plot_effect_link(y_family = "binomial"),
     "logit"
   )
@@ -324,6 +328,23 @@ test_that("beta interaction overlays use logit link, not identity", {
   expect_equal(
     StructuralModelTester:::edge_plot_effect_link(y_family = "gaussian"),
     "identity"
+  )
+  # Fitted glmmTMB wins even if y_family was lost / wrong
+  skip_if_not_installed("glmmTMB")
+  set.seed(21)
+  n <- 40L
+  x <- rnorm(n)
+  mu <- 1 / (1 + exp(-0.3 * x))
+  y <- pmin(pmax(rbeta(n, mu * 20, (1 - mu) * 20), 1e-4), 1 - 1e-4)
+  fit_b <- glmmTMB::glmmTMB(
+    y ~ x, data = data.frame(y = y, x = x),
+    family = glmmTMB::beta_family()
+  )
+  expect_equal(
+    StructuralModelTester:::edge_plot_effect_link(
+      y_family = "gaussian", fit = fit_b
+    ),
+    "logit"
   )
 
   # Near-floor response + logit βs must not float lines to β on the y-axis

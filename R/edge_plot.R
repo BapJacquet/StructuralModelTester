@@ -1585,21 +1585,36 @@ clamp_prob <- function(p, eps = 1e-6) {
 #' plot shows response probabilities / means in (0, 1). Gaussian and ordinal
 #' score plots use identity.
 #'
+#' Prefer the fitted object when present (`glmmTMB` beta, `glm`/`glmer`
+#' binomial): that matches the canvas engine even if `y_family` was lost.
+#'
 #' @keywords internal
 edge_plot_effect_link <- function(y_kind = NULL, y_family = NULL,
                                   y_binary = FALSE, state = NULL,
-                                  to_id = NULL) {
+                                  to_id = NULL, fit = NULL) {
   if (isTRUE(y_binary) || identical(y_kind, "binary")) return("logit")
-  fam <- as.character(y_family %||% "")[[1]]
-  if (!nzchar(fam) || identical(fam, "auto")) {
+  # Fitted path model is authoritative for the coefficient scale
+  if (!is.null(fit) && isTRUE(path_fit_use_response_scale(fit, y_binary = FALSE))) {
+    return("logit")
+  }
+  if (inherits(fit, "glmmTMB")) {
+    fam_fit <- tryCatch(
+      tolower(as.character(stats::family(fit)$family %||% "")[[1]]),
+      error = function(e) ""
+    )
+    if (grepl("beta", fam_fit, fixed = TRUE)) return("logit")
+  }
+  fam <- tolower(as.character(y_family %||% "")[[1]])
+  if (is.na(fam) || !nzchar(fam) || identical(fam, "auto") ||
+        identical(fam, "na")) {
     if (!is.null(state) && !is.null(to_id) && nzchar(as.character(to_id)[[1]])) {
       fam <- tryCatch(
-        as.character(resolve_outcome_family(state, NULL, to_id))[[1]],
+        tolower(as.character(resolve_outcome_family(state, NULL, to_id))[[1]]),
         error = function(e) fam
       )
     }
   }
-  if (fam %in% c("binomial", "beta")) return("logit")
+  if (!is.na(fam) && fam %in% c("binomial", "beta")) return("logit")
   "identity"
 }
 
@@ -1855,7 +1870,8 @@ interaction_binary_x_overlay_lines <- function(state, ix_id, to_id, to_level,
                                                show_fit = FALSE,
                                                y_binary = FALSE,
                                                y_family = NULL,
-                                               rel_kind = "linear") {
+                                               rel_kind = "linear",
+                                               fit = NULL) {
   if (!isTRUE(show_fit)) return(NULL)
   betas <- interaction_structural_betas(
     state, ix_id, to_id, to_level, x_id, z_id, prior_mean, est, show_fit
@@ -1863,8 +1879,17 @@ interaction_binary_x_overlay_lines <- function(state, ix_id, to_id, to_level,
   if (!is.null(betas) && isTRUE(betas$use_fit)) {
     link <- edge_plot_effect_link(
       y_family = y_family, y_binary = y_binary,
-      state = state, to_id = to_id
+      state = state, to_id = to_id, fit = fit
     )
+    if (exists("smt_debug", mode = "function")) {
+      smt_debug(
+        "ix overlay link=", link,
+        " y_family=", y_family %||% "NULL",
+        " fit=", paste(class(fit)[1:min(2L, length(class(fit)))], collapse="/"),
+        " beta_z=", betas$beta_z, " beta_ix=", betas$beta_ix,
+        " y_ref≈", round(mean(y[x <= 0.5 & z01 <= 0.5], na.rm = TRUE), 4)
+      )
+    }
     df <- interaction_structural_line_df(
       x, z01, y,
       beta_x = betas$beta_x,
@@ -1898,7 +1923,8 @@ interaction_correction_arrows_for_plot <- function(state, ix_id, to_id, to_level
                                                    active_group = NULL,
                                                    group_levels = NULL,
                                                    y_binary = FALSE,
-                                                   y_family = NULL) {
+                                                   y_family = NULL,
+                                                   fit = NULL) {
   # Ghost + correction arrow only when the × → DV link is kept (not excluded)
   if (!is.null(state) && nrow(state$edges)) {
     state <- ensure_edge_to_port(state)
@@ -1933,8 +1959,15 @@ interaction_correction_arrows_for_plot <- function(state, ix_id, to_id, to_level
 
   link <- edge_plot_effect_link(
     y_family = y_family, y_binary = y_binary,
-    state = state, to_id = to_id
+    state = state, to_id = to_id, fit = fit
   )
+  if (exists("smt_debug", mode = "function")) {
+    smt_debug(
+      "ix arrow link=", link,
+      " y_family=", y_family %||% "NULL",
+      " fit=", paste(class(fit)[1:min(2L, length(class(fit)))], collapse="/")
+    )
+  }
   ad <- interaction_correction_arrow_df(
     x, z01, y,
     beta_ix = betas$beta_ix,
@@ -2345,7 +2378,8 @@ edge_interaction_plot <- function(state, data, ix_id, to_id, est, est_std, etype
           prior_mean = prior_mean, est = est, show_fit = show_fit,
           y_binary = identical(y_kind, "binary"),
           y_family = y_family,
-          rel_kind = rel_kind
+          rel_kind = rel_kind,
+          fit = fit
         )
         for (ly in interaction_binary_x_fit_layers(fit_df)) p <- p + ly
       } else {
@@ -2394,12 +2428,14 @@ edge_interaction_plot <- function(state, data, ix_id, to_id, est, est_std, etype
       prior_mean = prior_mean, est = est, show_fit = show_fit,
       active_group = active_z, group_levels = z_levs,
       y_binary = identical(y_kind, "binary"),
-      y_family = y_family
+      y_family = y_family,
+      fit = fit
     )) {
       p <- p + ly
     }
     if (identical(edge_plot_effect_link(
-      y_kind = y_kind, y_family = y_family, state = state, to_id = to_id
+      y_kind = y_kind, y_family = y_family, state = state, to_id = to_id,
+      fit = fit
     ), "logit")) {
       p <- p + ggplot2::coord_cartesian(ylim = c(0, 1))
     }
@@ -2495,7 +2531,8 @@ edge_interaction_plot <- function(state, data, ix_id, to_id, est, est_std, etype
         prior_mean = prior_mean, est = est, show_fit = show_fit,
         y_binary = identical(y_kind, "binary"),
         y_family = y_family,
-        rel_kind = rel_kind
+        rel_kind = rel_kind,
+        fit = fit
       )
       for (ly in interaction_binary_x_fit_layers(fit_df)) p <- p + ly
     } else {
@@ -2547,12 +2584,14 @@ edge_interaction_plot <- function(state, data, ix_id, to_id, est, est_std, etype
     prior_mean = prior_mean, est = est, show_fit = show_fit,
     active_group = active_z, group_levels = z_levs,
     y_binary = identical(y_kind, "binary"),
-    y_family = y_family
+    y_family = y_family,
+    fit = fit
   )) {
     p <- p + ly
   }
   if (identical(edge_plot_effect_link(
-    y_kind = y_kind, y_family = y_family, state = state, to_id = to_id
+    y_kind = y_kind, y_family = y_family, state = state, to_id = to_id,
+    fit = fit
   ), "logit")) {
     p <- p + ggplot2::coord_cartesian(ylim = c(0, 1))
   }
