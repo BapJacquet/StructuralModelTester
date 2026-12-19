@@ -362,7 +362,7 @@ test_that("beta interaction overlay lines track response-scale points", {
   expect_true(all(ov$y < 0.12))
   expect_true(abs(mean(ov$y) - mean(y01)) < 0.05)
 
-  # Correction arrow must stay on logit response scale (not float to b≈0.24)
+  # Correction arrow starts on Guidée|Faible points (not Libre + β_z ≈ 0.19)
   ad <- StructuralModelTester:::interaction_correction_arrow_df(
     x, z01, y01,
     beta_ix = 0.24, beta_x = -0.14, beta_z = 0.19,
@@ -370,16 +370,10 @@ test_that("beta interaction overlay lines track response-scale points", {
     active_group = "Guidée", group_levels = c("Libre", "Guidée")
   )
   expect_false(is.null(ad))
+  y0_guidee <- mean(y01[x < 0.5 & z01 > 0.5])
+  expect_equal(ad$y0, y0_guidee)
   expect_true(all(c(ad$y0, ad$y, ad$yend) < 0.05))
   expect_true(all(c(ad$y0, ad$y, ad$yend) > 0))
-  # Identity link is the bug: ghost lands near β_z on the y-axis
-  ad_bad <- StructuralModelTester:::interaction_correction_arrow_df(
-    x, z01, y01,
-    beta_ix = 0.24, beta_x = -0.14, beta_z = 0.19,
-    x_is_binary = TRUE, link = "identity",
-    active_group = "Guidée", group_levels = c("Libre", "Guidée")
-  )
-  expect_true(ad_bad$y0 > 0.15)
 
   arrows <- StructuralModelTester:::interaction_correction_arrows_for_plot(
     st, ix, "Revision", NA_character_,
@@ -391,6 +385,122 @@ test_that("beta interaction overlay lines track response-scale points", {
     y_binary = FALSE, y_family = "beta", fit = NULL
   )
   expect_gt(length(arrows), 0L)
+})
+
+test_that("beta interaction: point cloud vs correction-arrow geometry", {
+  # Floor-piled unit01* points (the Zeineb-style bug case): identity arrows
+  # sat at ~β_z / β_ix on the y-axis while points hugged 0.
+  set.seed(42)
+  n <- 200L
+  x <- rep(c(0, 1), each = n / 2L)
+  z01 <- rep(rep(c(0, 1), each = n / 4L), 2L)
+  # Four cells, all near the floor on the plot scale
+  y <- 0.004 + 0.001 * z01 + 0.0005 * x + rnorm(n, 0, 0.0004)
+  y <- pmin(pmax(y, 1e-4), 1 - 1e-4)
+
+  cell_mean <- function(xx, zz) mean(y[x == xx & z01 == zz])
+  pts <- list(
+    ref_Libre_Faible = cell_mean(0, 0),
+    Libre_Fort = cell_mean(1, 0),
+    Guidee_Faible = cell_mean(0, 1),
+    Guidee_Fort = cell_mean(1, 1)
+  )
+  point_lo <- min(y)
+  point_hi <- max(y)
+
+  bx <- -0.14
+  bz <- 0.19
+  bix <- 0.24
+
+  ad <- StructuralModelTester:::interaction_correction_arrow_df(
+    x, z01, y,
+    beta_ix = bix, beta_x = bx, beta_z = bz,
+    x_is_binary = TRUE, link = "logit",
+    active_group = "Guidée", group_levels = c("Libre", "Guidée")
+  )
+  expect_false(is.null(ad))
+
+  # --- Where the points are ---
+  expect_lt(pts$ref_Libre_Faible, 0.01)
+  expect_lt(point_hi, 0.02)
+  expect_gt(point_lo, 0)
+
+  # --- Where the logit arrow is (ghost start, mains tip, full tip) ---
+  # Ghost starts on Guidée|Faible points — not Libre|Faible + β_z (~0.19).
+  expect_equal(ad$x0, 0)
+  expect_equal(ad$x, 1)
+  expect_equal(ad$y0, pts$Guidee_Faible)
+  expect_lt(ad$y0, point_hi + 0.02)
+  expect_lt(ad$y, point_hi + 0.02)
+  expect_lt(ad$yend, point_hi + 0.02)
+  expect_gt(ad$y0, 0)
+  expect_gt(ad$y, 0)
+  expect_gt(ad$yend, 0)
+  # Arrow length on the plot is small near the floor; label still shows LP b
+  expect_lt(abs(ad$yend - ad$y), 0.01)
+  expect_match(ad$label, "0\\.24")
+
+  # Old identity reconstruction from Libre + β_z floats; empirical start does not
+  y0_floated <- pts$ref_Libre_Faible + bz
+  expect_gt(y0_floated, point_hi + 0.1)
+  expect_lt(ad$y0, 0.02)
+  expect_gt(y0_floated - ad$y0, 0.1)
+
+  ad_id <- StructuralModelTester:::interaction_correction_arrow_df(
+    x, z01, y,
+    beta_ix = bix, beta_x = bx, beta_z = bz,
+    x_is_binary = TRUE, link = "identity",
+    active_group = "Guidée", group_levels = c("Libre", "Guidée")
+  )
+  # Even with identity link, empirical Guidée|Faible start stays on the points
+  expect_equal(ad_id$y0, pts$Guidee_Faible)
+  expect_lt(ad_id$y0, 0.02)
+
+  # Mid-scale points: logit arrow still sits among the data, not at ±β
+  y_mid <- 0.45 + 0.05 * z01 - 0.03 * x + 0.04 * x * z01 + rnorm(n, 0, 0.02)
+  y_mid <- pmin(pmax(y_mid, 1e-3), 1 - 1e-3)
+  pts_mid_lo <- min(y_mid)
+  pts_mid_hi <- max(y_mid)
+  ad_mid <- StructuralModelTester:::interaction_correction_arrow_df(
+    x, z01, y_mid,
+    beta_ix = bix, beta_x = bx, beta_z = bz,
+    x_is_binary = TRUE, link = "logit",
+    active_group = "Guidée", group_levels = c("Libre", "Guidée")
+  )
+  expect_false(is.null(ad_mid))
+  expect_true(ad_mid$y0 >= pts_mid_lo - 0.05)
+  expect_true(ad_mid$y0 <= pts_mid_hi + 0.05)
+  expect_true(ad_mid$yend >= pts_mid_lo - 0.05)
+  expect_true(ad_mid$yend <= pts_mid_hi + 0.05)
+
+  # Full plot helper still emits arrow layers for beta (not skipped)
+  st <- StructuralModelTester:::empty_model_state()
+  st <- StructuralModelTester:::add_node(st, "ForceArgument", kind = "observed")
+  st <- StructuralModelTester:::add_node(st, "Condition", kind = "observed")
+  st <- StructuralModelTester:::add_node(st, "Revision", kind = "observed")
+  st <- StructuralModelTester:::add_interaction_node(st)
+  ix <- st$nodes$id[st$nodes$node_kind == "interaction"][[1]]
+  st <- StructuralModelTester:::set_node_outcome_family(st, "Revision", "beta")
+  st <- StructuralModelTester:::set_node_dv_transform(
+    st, "Revision", "unit01_open", min = 0, max = 100
+  )
+  st <- StructuralModelTester:::add_edge(st, "Condition", "Revision", type = "confirmatory")
+  st$edges$estimate[st$edges$from == "Condition" & st$edges$to == "Revision"] <- bz
+  st <- StructuralModelTester:::add_edge(st, "ForceArgument", "Revision", type = "confirmatory")
+  st$edges$estimate[st$edges$from == "ForceArgument" & st$edges$to == "Revision"] <- bx
+  st <- StructuralModelTester:::add_edge(st, ix, "Revision", type = "confirmatory")
+  st$edges$estimate[st$edges$from == ix & st$edges$to == "Revision"] <- bix
+
+  layers <- StructuralModelTester:::interaction_correction_arrows_for_plot(
+    st, ix, "Revision", NA_character_,
+    x_id = "ForceArgument", z_id = "Condition",
+    x = x, z01 = z01, y = y,
+    x_is_binary = TRUE,
+    prior_mean = 0.4, est = bix, show_fit = TRUE,
+    active_group = "Guidée", group_levels = c("Libre", "Guidée"),
+    y_binary = FALSE, y_family = "beta", fit = NULL
+  )
+  expect_gte(length(layers), 1L)
 })
 
 test_that("beta interaction overlays use logit link, not identity", {

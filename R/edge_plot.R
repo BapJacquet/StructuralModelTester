@@ -1705,20 +1705,31 @@ interaction_correction_arrow_df <- function(x, z01, y,
 
   if (isTRUE(x_is_binary)) {
     ref0 <- x <= 0.5 & z01 <= 0.5
+    act0 <- x <= 0.5 & z01 > 0.5
     x_star <- 1
     z_star <- 1
     x0 <- 0
     prod <- x_star * z_star
     delta <- beta_ix * prod
     if (!is.finite(delta) || abs(delta) < 1e-9) return(NULL)
-    # Anchor α at the reference cell; ghost/arrow use structural βs so the
-    # arrow length matches model b (lines need not hit other cell means).
-    if (sum(ref0) < 1L) return(NULL)
-    y_ref <- mean(y[ref0])
-    if (!is.finite(y_ref)) return(NULL)
-    eta_ref <- interaction_arrow_to_eta(y_ref, link)
-    eta0 <- eta_ref + beta_z * z_star
-    y0 <- interaction_arrow_from_eta(eta0, link)
+    # Start the ghost on the active moderator cell at x=0 (Guidée|Faible),
+    # not on Libre|Faible + β_z. Reconstructing from the reference cell floats
+    # the blue lines when β_z is applied on the wrong link / scale.
+    if (sum(act0) >= 1L) {
+      y0 <- mean(y[act0])
+    } else if (sum(ref0) >= 1L && is.finite(beta_z)) {
+      y_ref <- mean(y[ref0])
+      if (!is.finite(y_ref)) return(NULL)
+      y0 <- interaction_arrow_from_eta(
+        interaction_arrow_to_eta(y_ref, link) + beta_z * z_star,
+        link
+      )
+    } else {
+      return(NULL)
+    }
+    if (!is.finite(y0)) return(NULL)
+    y_ref <- if (sum(ref0) >= 1L) mean(y[ref0]) else y0
+    eta0 <- interaction_arrow_to_eta(y0, link)
     eta_mains <- eta0 + beta_x * x_star
     eta_full <- eta_mains + delta
     y_mains <- interaction_arrow_from_eta(eta_mains, link)
@@ -1736,16 +1747,29 @@ interaction_correction_arrow_df <- function(x, z01, y,
     prod <- x_star_c * z_star
     delta <- beta_ix * prod
     if (!is.finite(delta) || abs(delta) < 1e-9) return(NULL)
+    # Ghost from reference-region x, anchored on active-group points there
+    x0 <- mean(x[ref])
+    band <- stats::sd(x)
+    if (!is.finite(band) || band < .Machine$double.eps) band <- 1
+    act_at_x0 <- act & abs(x - x0) <= band
+    if (sum(act_at_x0) >= 1L) {
+      y0 <- mean(y[act_at_x0])
+    } else {
+      y_ref <- mean(y[ref])
+      if (!is.finite(y_ref)) return(NULL)
+      y0 <- interaction_arrow_from_eta(
+        interaction_arrow_to_eta(y_ref, link) +
+          beta_x * (x0 - x_mu) + beta_z * z_star,
+        link
+      )
+    }
+    if (!is.finite(y0)) return(NULL)
     y_ref <- mean(y[ref])
-    eta_ref <- interaction_arrow_to_eta(y_ref, link)
-    eta_mains <- eta_ref + beta_x * x_star_c + beta_z * z_star
+    eta0 <- interaction_arrow_to_eta(y0, link)
+    eta_mains <- eta0 + beta_x * (x_star - x0)
     eta_full <- eta_mains + delta
     y_mains <- interaction_arrow_from_eta(eta_mains, link)
     y_full <- interaction_arrow_from_eta(eta_full, link)
-    # Ghost from reference-region center along mains-only active-group line
-    x0 <- mean(x[ref])
-    eta0 <- eta_ref + beta_x * (x0 - x_mu) + beta_z * z_star
-    y0 <- interaction_arrow_from_eta(eta0, link)
   }
 
   delta_plot <- y_full - y_mains
@@ -1812,6 +1836,15 @@ interaction_correction_arrow_layers <- function(arrow_df,
     group = arrow_df$group,
     stringsAsFactors = FALSE
   )
+  # Full simple slope (with ×): same start as the ghost, end at y_full
+  full_df <- data.frame(
+    x = arrow_df$x0,
+    xend = arrow_df$x_arr,
+    y = arrow_df$y0,
+    yend = arrow_df$yend,
+    group = arrow_df$group,
+    stringsAsFactors = FALSE
+  )
 
   list(
     # Counterfactual active-group line without the interaction term
@@ -1825,6 +1858,20 @@ interaction_correction_arrow_layers <- function(arrow_df,
       linetype = "dashed",
       linewidth = max(0.55, linewidth * 0.85),
       alpha = ghost_alpha,
+      inherit.aes = FALSE,
+      show.legend = FALSE
+    ),
+    # Active-group line with the interaction (starts on the data)
+    ggplot2::geom_segment(
+      data = full_df,
+      ggplot2::aes(
+        x = .data$x, xend = .data$xend,
+        y = .data$y, yend = .data$yend,
+        color = .data$group
+      ),
+      linetype = linetype,
+      linewidth = linewidth,
+      alpha = arrow_alpha,
       inherit.aes = FALSE,
       show.legend = FALSE
     ),
