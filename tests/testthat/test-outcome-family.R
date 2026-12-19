@@ -307,3 +307,44 @@ test_that("beta sim with unit01_open stores on raw scale and fits", {
   expect_true(inherits(res$fit[[yid]], "glmmTMB"))
   expect_match(res$syntax, "glmmTMB\\(beta\\)")
 })
+
+test_that("beta interaction overlays use logit link, not identity", {
+  expect_equal(
+    StructuralModelTester:::edge_plot_effect_link(y_family = "beta"),
+    "logit"
+  )
+  expect_equal(
+    StructuralModelTester:::edge_plot_effect_link(y_family = "binomial"),
+    "logit"
+  )
+  expect_equal(
+    StructuralModelTester:::edge_plot_effect_link(y_binary = TRUE),
+    "logit"
+  )
+  expect_equal(
+    StructuralModelTester:::edge_plot_effect_link(y_family = "gaussian"),
+    "identity"
+  )
+
+  # Near-floor response + logit βs must not float lines to β on the y-axis
+  x <- rep(c(0, 1), each = 40L)
+  z01 <- rep(rep(c(0, 1), each = 20L), 2L)
+  y <- rep(0.001, length(x))
+  bx <- -0.04
+  bz <- 0.37
+  bix <- 0.22
+  bad <- StructuralModelTester:::interaction_structural_line_df(
+    x, z01, y,
+    beta_x = bx, beta_z = bz, beta_ix = bix,
+    group_levels = c("Libre", "Guidée"),
+    link = "identity"
+  )
+  good <- StructuralModelTester:::interaction_structural_line_df(
+    x, z01, y,
+    beta_x = bx, beta_z = bz, beta_ix = bix,
+    group_levels = c("Libre", "Guidée"),
+    link = "logit"
+  )
+  expect_true(any(bad$y > 0.3))
+  expect_true(all(good$y < 0.01))
+})

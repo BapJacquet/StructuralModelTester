@@ -1579,6 +1579,21 @@ clamp_prob <- function(p, eps = 1e-6) {
   pmax(eps, pmin(1 - eps, p))
 }
 
+#' Link for applying structural βs on an interaction plot
+#'
+#' Binary / binomial / beta path coefficients live on the logit scale while the
+#' plot shows response probabilities / means in (0, 1). Gaussian and ordinal
+#' score plots use identity.
+#'
+#' @keywords internal
+edge_plot_effect_link <- function(y_kind = NULL, y_family = NULL,
+                                  y_binary = FALSE) {
+  if (isTRUE(y_binary) || identical(y_kind, "binary")) return("logit")
+  fam <- as.character(y_family %||% "")[[1]]
+  if (fam %in% c("binomial", "beta")) return("logit")
+  "identity"
+}
+
 #' Map plot-scale y to linear predictor (identity or logit)
 #' @keywords internal
 interaction_arrow_to_eta <- function(y_plot, link = "identity") {
@@ -1600,13 +1615,13 @@ interaction_arrow_from_eta <- function(eta, link = "identity") {
 #' Arrow + ghost-line data for interaction correction vs main-effects-only
 #'
 #' Coefficients (`beta_*`) are on the model linear-predictor scale. For binary
-#' DVs the plot is probability (`P(Y=1)`), so effects are applied on the logit
-#' scale and mapped back with `plogis`.
+#' and beta DVs the plot is on the response / probability scale, so effects are
+#' applied on the logit scale and mapped back with `plogis`.
 #'
 #' @param x Numeric x-axis values (0/1 if binary; raw if continuous).
 #' @param z01 Moderator coded 0/1 (reference = 0).
-#' @param y Outcome on the plot scale (probability for binary DV).
-#' @param link `"identity"` or `"logit"` (logistic / binomial DV plots).
+#' @param y Outcome on the plot scale (probability / (0,1) mean for logit links).
+#' @param link `"identity"` or `"logit"` (binomial / beta DV plots).
 #' @param active_group Label of the moderator level the correction applies to.
 #' @param group_levels Full moderator level order (matches plot colour scale).
 #' @return data.frame with ghost start (`x0`,`y0`), arrow (`x`,`y`,`yend`),
@@ -1830,13 +1845,14 @@ interaction_binary_x_overlay_lines <- function(state, ix_id, to_id, to_level,
                                                est,
                                                show_fit = FALSE,
                                                y_binary = FALSE,
+                                               y_family = NULL,
                                                rel_kind = "linear") {
   if (!isTRUE(show_fit)) return(NULL)
   betas <- interaction_structural_betas(
     state, ix_id, to_id, to_level, x_id, z_id, prior_mean, est, show_fit
   )
   if (!is.null(betas) && isTRUE(betas$use_fit)) {
-    link <- if (isTRUE(y_binary)) "logit" else "identity"
+    link <- edge_plot_effect_link(y_family = y_family, y_binary = y_binary)
     df <- interaction_structural_line_df(
       x, z01, y,
       beta_x = betas$beta_x,
@@ -1869,7 +1885,8 @@ interaction_correction_arrows_for_plot <- function(state, ix_id, to_id, to_level
                                                    show_fit = FALSE,
                                                    active_group = NULL,
                                                    group_levels = NULL,
-                                                   y_binary = FALSE) {
+                                                   y_binary = FALSE,
+                                                   y_family = NULL) {
   # Ghost + correction arrow only when the × → DV link is kept (not excluded)
   if (!is.null(state) && nrow(state$edges)) {
     state <- ensure_edge_to_port(state)
@@ -1902,7 +1919,7 @@ interaction_correction_arrows_for_plot <- function(state, ix_id, to_id, to_level
     lw <- 0.75
   }
 
-  link <- if (isTRUE(y_binary)) "logit" else "identity"
+  link <- edge_plot_effect_link(y_family = y_family, y_binary = y_binary)
   ad <- interaction_correction_arrow_df(
     x, z01, y,
     beta_ix = betas$beta_ix,
@@ -2312,6 +2329,7 @@ edge_interaction_plot <- function(state, data, ix_id, to_id, est, est_std, etype
           group_levels = z_levs,
           prior_mean = prior_mean, est = est, show_fit = show_fit,
           y_binary = identical(y_kind, "binary"),
+          y_family = y_family,
           rel_kind = rel_kind
         )
         for (ly in interaction_binary_x_fit_layers(fit_df)) p <- p + ly
@@ -2360,7 +2378,8 @@ edge_interaction_plot <- function(state, data, ix_id, to_id, est, est_std, etype
       x_is_binary = x_is_binary,
       prior_mean = prior_mean, est = est, show_fit = show_fit,
       active_group = active_z, group_levels = z_levs,
-      y_binary = identical(y_kind, "binary")
+      y_binary = identical(y_kind, "binary"),
+      y_family = y_family
     )) {
       p <- p + ly
     }
@@ -2455,6 +2474,7 @@ edge_interaction_plot <- function(state, data, ix_id, to_id, est, est_std, etype
         group_levels = z_levs,
         prior_mean = prior_mean, est = est, show_fit = show_fit,
         y_binary = identical(y_kind, "binary"),
+        y_family = y_family,
         rel_kind = rel_kind
       )
       for (ly in interaction_binary_x_fit_layers(fit_df)) p <- p + ly
@@ -2506,7 +2526,8 @@ edge_interaction_plot <- function(state, data, ix_id, to_id, est, est_std, etype
     x_is_binary = x_is_binary,
     prior_mean = prior_mean, est = est, show_fit = show_fit,
     active_group = active_z, group_levels = z_levs,
-    y_binary = identical(y_kind, "binary")
+    y_binary = identical(y_kind, "binary"),
+    y_family = y_family
   )) {
     p <- p + ly
   }
