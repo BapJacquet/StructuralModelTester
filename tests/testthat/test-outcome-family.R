@@ -308,6 +308,48 @@ test_that("beta sim with unit01_open stores on raw scale and fits", {
   expect_match(res$syntax, "glmmTMB\\(beta\\)")
 })
 
+test_that("beta interaction overlay lines track response-scale points", {
+  set.seed(31)
+  n <- 160L
+  fa <- factor(rep(c("Faible", "Fort"), each = n / 2L), levels = c("Faible", "Fort"))
+  cond <- factor(rep(c("Libre", "Guidée"), length.out = n), levels = c("Libre", "Guidée"))
+  # Near-floor raw scores → unit01* near 0 (identity overlay used to float to ~0.28)
+  y_raw <- rep(0.2, n) + as.numeric(cond == "Guidée") * 0.05 + rnorm(n, 0, 0.02)
+  y_raw <- pmin(pmax(y_raw, 0.05), 5)
+  st <- StructuralModelTester:::empty_model_state()
+  st <- StructuralModelTester:::add_node(st, "ForceArgument", kind = "observed")
+  st <- StructuralModelTester:::add_node(st, "Condition", kind = "observed")
+  st <- StructuralModelTester:::add_node(st, "Revision", kind = "observed")
+  st <- StructuralModelTester:::add_interaction_node(st)
+  ix <- st$nodes$id[st$nodes$node_kind == "interaction"][[1]]
+  st <- StructuralModelTester:::set_node_outcome_family(st, "Revision", "beta")
+  st <- StructuralModelTester:::set_node_dv_transform(
+    st, "Revision", "unit01_open", min = 0, max = 100
+  )
+  y01 <- StructuralModelTester:::apply_dv_transform(
+    y_raw, "unit01_open", min = 0, max = 100
+  )
+  x <- as.numeric(fa == "Fort")
+  z01 <- as.numeric(cond == "Guidée")
+  plot_df <- data.frame(
+    x = x, y = y01,
+    z = factor(as.character(cond), levels = c("Libre", "Guidée"))
+  )
+  ov <- StructuralModelTester:::interaction_binary_x_overlay_lines(
+    st, ix, "Revision", NA_character_,
+    x_id = "ForceArgument", z_id = "Condition",
+    x = x, z01 = z01, y = y01,
+    plot_df = plot_df,
+    group_levels = c("Libre", "Guidée"),
+    prior_mean = 0.4, est = 0.29, show_fit = TRUE,
+    y_binary = FALSE, y_family = "beta", rel_kind = "linear", fit = NULL
+  )
+  expect_false(is.null(ov))
+  # Must track unit01* points, not float to identity-scale ~0.28
+  expect_true(all(ov$y < 0.12))
+  expect_true(abs(mean(ov$y) - mean(y01)) < 0.05)
+})
+
 test_that("beta interaction overlays use logit link, not identity", {
   expect_equal(
     StructuralModelTester:::edge_plot_effect_link(y_family = "beta"),
