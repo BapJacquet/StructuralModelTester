@@ -326,6 +326,19 @@ test_that("beta interaction overlay lines track response-scale points", {
   st <- StructuralModelTester:::set_node_dv_transform(
     st, "Revision", "unit01_open", min = 0, max = 100
   )
+  # Wire mains + interaction so structural βs exist (would float if used)
+  st <- StructuralModelTester:::add_edge(
+    st, "Condition", "Revision", type = "confirmatory"
+  )
+  st$edges$estimate[st$edges$from == "Condition" & st$edges$to == "Revision"] <- 0.19
+  st <- StructuralModelTester:::add_edge(
+    st, "ForceArgument", "Revision", type = "confirmatory"
+  )
+  st$edges$estimate[st$edges$from == "ForceArgument" & st$edges$to == "Revision"] <- -0.14
+  st <- StructuralModelTester:::add_edge(
+    st, ix, "Revision", type = "confirmatory"
+  )
+  st$edges$estimate[st$edges$from == ix & st$edges$to == "Revision"] <- 0.24
   y01 <- StructuralModelTester:::apply_dv_transform(
     y_raw, "unit01_open", min = 0, max = 100
   )
@@ -341,13 +354,25 @@ test_that("beta interaction overlay lines track response-scale points", {
     x = x, z01 = z01, y = y01,
     plot_df = plot_df,
     group_levels = c("Libre", "Guidée"),
-    prior_mean = 0.4, est = 0.29, show_fit = TRUE,
+    prior_mean = 0.4, est = 0.24, show_fit = TRUE,
     y_binary = FALSE, y_family = "beta", rel_kind = "linear", fit = NULL
   )
   expect_false(is.null(ov))
-  # Must track unit01* points, not float to identity-scale ~0.28
+  # Must track unit01* points, not float to identity-scale ~0.19 / −0.14
   expect_true(all(ov$y < 0.12))
   expect_true(abs(mean(ov$y) - mean(y01)) < 0.05)
+
+  arrows <- StructuralModelTester:::interaction_correction_arrows_for_plot(
+    st, ix, "Revision", NA_character_,
+    x_id = "ForceArgument", z_id = "Condition",
+    x = x, z01 = z01, y = y01,
+    x_is_binary = TRUE,
+    prior_mean = 0.4, est = 0.24, show_fit = TRUE,
+    active_group = "Guidée", group_levels = c("Libre", "Guidée"),
+    y_binary = FALSE, y_family = "beta", fit = NULL
+  )
+  # No structural ghost/× arrow on beta response-scale plots
+  expect_equal(length(arrows), 0L)
 })
 
 test_that("beta interaction overlays use logit link, not identity", {

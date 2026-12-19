@@ -1604,13 +1604,13 @@ edge_plot_effect_link <- function(y_kind = NULL, y_family = NULL,
     )
     if (grepl("beta", fam_fit, fixed = TRUE)) return("logit")
   }
-  # unit01_open is the Smithson–Verkuilen transform for Beta — LP is logit
+  # unit01 / unit01_open → response-scale plot; LP is logit for beta
   if (!is.null(state) && !is.null(to_id) && nzchar(as.character(to_id)[[1]])) {
     tr <- tryCatch(
       as.character(node_dv_transform(state, to_id))[[1]],
       error = function(e) "none"
     )
-    if (identical(tr, "unit01_open")) return("logit")
+    if (tr %in% c("unit01", "unit01_open")) return("logit")
   }
   fam <- tolower(as.character(y_family %||% "")[[1]])
   if (is.na(fam) || !nzchar(fam) || identical(fam, "auto") ||
@@ -1624,6 +1624,23 @@ edge_plot_effect_link <- function(y_kind = NULL, y_family = NULL,
   }
   if (!is.na(fam) && fam %in% c("binomial", "beta")) return("logit")
   "identity"
+}
+
+#' Whether the DV plot is on a (0,1) / probability response scale
+#' @keywords internal
+edge_plot_is_unit01_response <- function(state = NULL, to_id = NULL,
+                                         y_family = NULL, y_binary = FALSE) {
+  if (isTRUE(y_binary)) return(TRUE)
+  fam <- tolower(as.character(y_family %||% "")[[1]])
+  if (!is.na(fam) && fam %in% c("binomial", "beta")) return(TRUE)
+  if (!is.null(state) && !is.null(to_id) && nzchar(as.character(to_id)[[1]])) {
+    tr <- tryCatch(
+      as.character(node_dv_transform(state, to_id))[[1]],
+      error = function(e) "none"
+    )
+    if (tr %in% c("unit01", "unit01_open")) return(TRUE)
+  }
+  FALSE
 }
 
 #' Map plot-scale y to linear predictor (identity or logit)
@@ -1868,12 +1885,11 @@ interaction_structural_betas <- function(state, ix_id, to_id, to_level,
   )
 }
 
-#' Binary-X interaction lines from the structural model (fallback: per-group lm)
+#' Binary-X interaction lines (per-group lm/glm; structural only as last resort)
 #'
-#' For logit-link outcomes (beta / binomial), prefer per-group fits on the
-#' plotted response-scale points so lines track the data. Reconstructing from
-#' canvas coefficients with an assumed link was drawing identity-scale lines
-#' that floated above floor-piled beta outcomes.
+#' Always prefer simple slopes fitted on the plotted points so lines track the
+#' data. Reconstructing from canvas βs (identity or logit) floated above
+#' floor-piled beta / unit01* outcomes when link detection missed.
 #'
 #' @keywords internal
 interaction_binary_x_overlay_lines <- function(state, ix_id, to_id, to_level,
@@ -1900,17 +1916,20 @@ interaction_binary_x_overlay_lines <- function(state, ix_id, to_id, to_level,
       " fit=", paste(class(fit)[1:min(2L, length(class(fit)))], collapse = "/")
     )
   }
-  # Beta / binomial: fit simple slopes on the response-scale plot data
-  if (identical(link, "logit")) {
-    df <- interaction_binary_x_fit_line_df(
-      plot_df,
-      # Beta outcomes are continuous in (0,1); lm tracks cell means. Binary
-      # DVs still use glm(binomial).
-      y_binary = isTRUE(y_binary),
-      rel_kind = rel_kind,
-      group_levels = group_levels
-    )
-    if (!is.null(df) && nrow(df)) return(df)
+  # Always track plotted points first (beta / binomial / gaussian)
+  df <- interaction_binary_x_fit_line_df(
+    plot_df,
+    y_binary = isTRUE(y_binary),
+    rel_kind = rel_kind,
+    group_levels = group_levels
+  )
+  if (!is.null(df) && nrow(df)) return(df)
+
+  # Structural reconstruction only for identity-link outcomes. Never rebuild
+  # from canvas βs on logit / unit01* plots — those lines float off the data.
+  if (!identical(link, "identity")) return(NULL)
+  if (edge_plot_is_unit01_response(state, to_id, y_family, y_binary)) {
+    return(NULL)
   }
   betas <- interaction_structural_betas(
     state, ix_id, to_id, to_level, x_id, z_id, prior_mean, est, show_fit
@@ -1926,12 +1945,7 @@ interaction_binary_x_overlay_lines <- function(state, ix_id, to_id, to_level,
     )
     if (!is.null(df) && nrow(df)) return(df)
   }
-  interaction_binary_x_fit_line_df(
-    plot_df,
-    y_binary = y_binary,
-    rel_kind = rel_kind,
-    group_levels = group_levels
-  )
+  NULL
 }
 
 #' Build prior or fit correction arrows for an interaction plot
@@ -1971,6 +1985,24 @@ interaction_correction_arrows_for_plot <- function(state, ix_id, to_id, to_level
     }
   }
 
+  link <- edge_plot_effect_link(
+    y_family = y_family, y_binary = y_binary,
+    state = state, to_id = to_id, fit = fit
+  )
+  if (exists("smt_debug", mode = "function")) {
+    smt_debug(
+      "ix arrow link=", link,
+      " y_family=", y_family %||% "NULL",
+      " fit=", paste(class(fit)[1:min(2L, length(class(fit)))], collapse="/")
+    )
+  }
+  # Structural ghost + × arrow float on beta / unit01* response plots
+  # (canvas b is on the LP scale). Skip — simple slopes already show the ix.
+  if (identical(link, "logit") ||
+        edge_plot_is_unit01_response(state, to_id, y_family, y_binary)) {
+    return(list())
+  }
+
   betas <- interaction_structural_betas(
     state, ix_id, to_id, to_level, x_id, z_id, prior_mean, est, show_fit
   )
@@ -1983,17 +2015,6 @@ interaction_correction_arrows_for_plot <- function(state, ix_id, to_id, to_level
     lw <- 0.75
   }
 
-  link <- edge_plot_effect_link(
-    y_family = y_family, y_binary = y_binary,
-    state = state, to_id = to_id, fit = fit
-  )
-  if (exists("smt_debug", mode = "function")) {
-    smt_debug(
-      "ix arrow link=", link,
-      " y_family=", y_family %||% "NULL",
-      " fit=", paste(class(fit)[1:min(2L, length(class(fit)))], collapse="/")
-    )
-  }
   ad <- interaction_correction_arrow_df(
     x, z01, y,
     beta_ix = betas$beta_ix,
