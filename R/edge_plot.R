@@ -1587,9 +1587,18 @@ clamp_prob <- function(p, eps = 1e-6) {
 #'
 #' @keywords internal
 edge_plot_effect_link <- function(y_kind = NULL, y_family = NULL,
-                                  y_binary = FALSE) {
+                                  y_binary = FALSE, state = NULL,
+                                  to_id = NULL) {
   if (isTRUE(y_binary) || identical(y_kind, "binary")) return("logit")
   fam <- as.character(y_family %||% "")[[1]]
+  if (!nzchar(fam) || identical(fam, "auto")) {
+    if (!is.null(state) && !is.null(to_id) && nzchar(as.character(to_id)[[1]])) {
+      fam <- tryCatch(
+        as.character(resolve_outcome_family(state, NULL, to_id))[[1]],
+        error = function(e) fam
+      )
+    }
+  }
   if (fam %in% c("binomial", "beta")) return("logit")
   "identity"
 }
@@ -1852,7 +1861,10 @@ interaction_binary_x_overlay_lines <- function(state, ix_id, to_id, to_level,
     state, ix_id, to_id, to_level, x_id, z_id, prior_mean, est, show_fit
   )
   if (!is.null(betas) && isTRUE(betas$use_fit)) {
-    link <- edge_plot_effect_link(y_family = y_family, y_binary = y_binary)
+    link <- edge_plot_effect_link(
+      y_family = y_family, y_binary = y_binary,
+      state = state, to_id = to_id
+    )
     df <- interaction_structural_line_df(
       x, z01, y,
       beta_x = betas$beta_x,
@@ -1919,7 +1931,10 @@ interaction_correction_arrows_for_plot <- function(state, ix_id, to_id, to_level
     lw <- 0.75
   }
 
-  link <- edge_plot_effect_link(y_family = y_family, y_binary = y_binary)
+  link <- edge_plot_effect_link(
+    y_family = y_family, y_binary = y_binary,
+    state = state, to_id = to_id
+  )
   ad <- interaction_correction_arrow_df(
     x, z01, y,
     beta_ix = betas$beta_ix,
@@ -2383,6 +2398,11 @@ edge_interaction_plot <- function(state, data, ix_id, to_id, est, est_std, etype
     )) {
       p <- p + ly
     }
+    if (identical(edge_plot_effect_link(
+      y_kind = y_kind, y_family = y_family, state = state, to_id = to_id
+    ), "logit")) {
+      p <- p + ggplot2::coord_cartesian(ylim = c(0, 1))
+    }
     return(p)
   }
   z01_bin <- NULL
@@ -2530,6 +2550,11 @@ edge_interaction_plot <- function(state, data, ix_id, to_id, est, est_std, etype
     y_family = y_family
   )) {
     p <- p + ly
+  }
+  if (identical(edge_plot_effect_link(
+    y_kind = y_kind, y_family = y_family, state = state, to_id = to_id
+  ), "logit")) {
+    p <- p + ggplot2::coord_cartesian(ylim = c(0, 1))
   }
   p
 }
