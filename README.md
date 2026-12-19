@@ -98,7 +98,7 @@ Stop the app from the R console with **Esc** (RStudio / Positron) or **Ctrl+C** 
 
 ## Quick start
 
-1. On launch, a welcome modal offers built-in examples (**Path model**, **Causal chain**, **Interaction**, **Repeated measures**, **Latent measurement**, **Ordered quadratic**) or **Start blank**. Nothing is loaded until you choose. Reopen anytime via **Examples** in the top bar — or **Open data** (CSV / TSV / Excel / RDS). For SoSci Survey exports, set **Skip rows after header** to `1` on the Data tab to drop the description row.
+1. On launch, a welcome modal offers built-in examples (**Path model**, **Causal chain**, **Interaction**, **Repeated measures**, **Latent measurement**, **Ordered quadratic**, **Beta + floor pile interaction**) or **Start blank**. Nothing is loaded until you choose. Reopen anytime via **Examples** in the top bar — or **Open data** (CSV / TSV / Excel / RDS). For SoSci Survey exports, set **Skip rows after header** to `1` on the Data tab to drop the description row.
 2. In **Variables**, click **＋** to place observed nodes (or **Add node** / **Add latent** / **Interaction**).
 3. On **Model**, drag between ports. Choose link role: Fixed / Confirmatory / Null (predicted absence) / Exploratory / Measurement. Pick a **Framework** (p-values, Model comparison (AIC/BIC), or Bayesian).
 4. Open **Expected effects…** on a structural link (or from **Run power…**) to set means and uncertainty as raw `b` or standardized β. Null links lock Expected means at 0 and are omitted from that modal.
