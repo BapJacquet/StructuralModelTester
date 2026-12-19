@@ -75,14 +75,14 @@ power_run_replications <- function(state, n, n_reps, seed, conf_ids,
 #' stabilizes the logistic-in-log(N) curve fit for N* (especially BIC, where
 #' the null P(k=0) curve also matters).
 #'
-#' @param n_max Maximum sample size (Samples / Max sample).
+#' @param n_max Maximum participants (Participants N / Max participants).
 #' @param n_low Number of low-N anchor points (before the high end).
 #' @return Sorted unique integer vector of N values (≥ 1).
 #' @keywords internal
 power_n_bounds <- function(n_max, n_low = 4L) {
   n_max <- as.integer(n_max)
   if (!is.finite(n_max) || n_max < 10L) {
-    stop("Samples must be at least 10 for power analysis.", call. = FALSE)
+    stop("Participants (N) must be at least 10 for power analysis.", call. = FALSE)
   }
   n_low <- as.integer(n_low)
   if (!is.finite(n_low) || n_low < 1L) n_low <- 1L
@@ -1363,8 +1363,8 @@ recommend_power_sample_size <- function(power_df, fdr_df,
 
 #' Integer refine N at the curve-fit / extrapolated crossing
 #'
-#' May exceed the Simulation Samples (`n_max`) starting high end, but never
-#' exceeds `hard_cap` (UI Max sample).
+#' May exceed the Simulation Participants N (`n_max`) starting high end, but never
+#' exceeds `hard_cap` (UI Max participants).
 #' @keywords internal
 power_refine_n_point <- function(n_star, n_max = NULL, hard_cap = NULL) {
   n_star <- as.numeric(n_star)
@@ -1400,6 +1400,16 @@ merge_fdr_curve_rows <- function(coarse, fine) {
   all[!duplicated(key, fromLast = TRUE), , drop = FALSE]
 }
 
+#' Planning unit for power N / N* (UI + reports)
+#'
+#' N is always the total study size passed to Simulate / power — participants
+#' to recruit for the whole study, not the n per between-subjects level.
+#' @keywords internal
+power_n_recruit_gloss <- function(short = FALSE) {
+  if (isTRUE(short)) return("total participants to recruit")
+  "total participants to recruit for the whole study (not per between-group)"
+}
+
 #' Shared vertical marker for the recommended sample size
 #' @keywords internal
 power_recommended_n_layer <- function(recommended_n) {
@@ -1418,12 +1428,17 @@ power_recommended_n_layer <- function(recommended_n) {
       "text",
       x = n,
       y = 1,
-      label = sprintf("N* = %s", format(as.integer(n), big.mark = ",")),
+      label = sprintf(
+        "N* = %s\n(%s)",
+        format(as.integer(n), big.mark = ","),
+        power_n_recruit_gloss(short = TRUE)
+      ),
       hjust = -0.08,
       vjust = 1.2,
-      size = 3.2,
+      size = 3.0,
       color = "#166534",
-      fontface = "bold"
+      fontface = "bold",
+      lineheight = 0.95
     )
   )
 }
@@ -1584,9 +1599,9 @@ smt_power_at_n_offer_modal <- function(n, n_conf = 1L, reps = 80L) {
 #' log N) the N* that jointly reaches power ≥ 80% and P(0 false detections)
 #' ≥ 95%, resamples that single N, and refits for `n_steps` iterations.
 #'
-#' @param n_max Maximum sample size (Simulation Samples) used as the starting
+#' @param n_max Maximum participants (Simulation Participants N) used as the starting
 #'   high endpoint (also clamped by `n_cap`).
-#' @param n_cap Hard ceiling for evaluated / recommended N (UI Max sample).
+#' @param n_cap Hard ceiling for evaluated / recommended N (UI Max participants).
 #' @param n_steps Number of curve-fit → resample cycles after the start grid.
 #' @param n_grid Optional explicit starting N values (defaults to several low
 #'   anchors plus `n_max`).
@@ -1629,7 +1644,7 @@ run_confirmatory_power <- function(state, n_max = NULL, n_reps = 100L, seed = 1L
   # Never search above the hard cap (guards AIC/BIC runaway N*)
   n_max_eff <- min(n_max, n_cap)
   if (!is.finite(n_max_eff) || n_max_eff < 10L) {
-    stop("Max sample / Samples must be at least 10 for power analysis.", call. = FALSE)
+    stop("Max participants / Participants (N) must be at least 10 for power analysis.", call. = FALSE)
   }
 
   if (is.null(n_grid)) {
@@ -1639,7 +1654,7 @@ run_confirmatory_power <- function(state, n_max = NULL, n_reps = 100L, seed = 1L
     n_grid <- sort(unique(n_grid[is.finite(n_grid) & n_grid >= 10L & n_grid <= n_cap]))
   }
   if (!length(n_grid)) {
-    stop("No valid sample sizes for power analysis within Max sample.", call. = FALSE)
+    stop("No valid participant counts for power analysis within Max participants.", call. = FALSE)
   }
 
   seed <- as.integer(seed)
@@ -1913,7 +1928,7 @@ power_analysis_plot <- function(power_df, recommended_n = NULL) {
     ggplot2::labs(
       title = "Power to detect all confirmatory links",
       subtitle = paste0(subtitle, " · curve ±1.96 SE ribbon"),
-      x = "Sample size (N)",
+      x = "Total participants (N)",
       y = "Power"
     ) +
     ggplot2::theme_bw(base_size = 12) +
@@ -2051,7 +2066,7 @@ power_fdr_plot <- function(fdr_df, recommended_n = NULL) {
     ggplot2::labs(
       title = "False detections under null confirmatory effects",
       subtitle = subtitle,
-      x = "Sample size (N)",
+      x = "Total participants (N)",
       y = "Rate",
       color = NULL,
       fill = NULL
@@ -2243,7 +2258,7 @@ smt_power_edge_rates_ui <- function(pw, compact = FALSE, threshold = 0.8) {
 
   head_txt <- if (nrow(hard)) {
     sprintf(
-      "Per-link power at N = %s · %d / %d need more N for %.0f%%",
+      "Per-link power at N = %s total · %d / %d need more N for %.0f%%",
       format(as.integer(round(n_ref)), big.mark = ","),
       nrow(hard),
       nrow(sub),
@@ -2251,7 +2266,7 @@ smt_power_edge_rates_ui <- function(pw, compact = FALSE, threshold = 0.8) {
     )
   } else {
     sprintf(
-      "Per-link power at N = %s (all ≥ %.0f%%)",
+      "Per-link power at N = %s total (all ≥ %.0f%%)",
       format(as.integer(round(n_ref)), big.mark = ","),
       100 * threshold
     )
@@ -2288,9 +2303,12 @@ smt_power_edge_rates_ui <- function(pw, compact = FALSE, threshold = 0.8) {
     shiny::tags$ul(class = "smt-power-targets-list", items),
     shiny::div(
       class = "smt-muted smt-power-edge-hint",
-      "Power % and per-link N* from the fitted curves (power ≥ 80% per link).",
+      paste0(
+        "Power % and per-link N* from the fitted curves (power ≥ 80% per link). ",
+        "N / N* = ", power_n_recruit_gloss(), "."
+      ),
       if (nrow(hard)) {
-        " Raise expected |b|, lower Outcome SD (more signal), or increase Max sample / Samples."
+        " Raise expected |b|, lower Outcome SD (more signal), or increase Max participants / Participants (N)."
       }
     )
   )
@@ -2377,7 +2395,11 @@ smt_power_recommend_ui <- function(pw, compact = FALSE) {
       return(shiny::tagList(
         shiny::div(
           class = "smt-power-recommend",
-          shiny::tags$strong(sprintf("N* = %d", as.integer(rec))),
+          shiny::tags$strong(sprintf(
+            "N* = %d %s",
+            as.integer(rec),
+            power_n_recruit_gloss(short = TRUE)
+          )),
           shiny::span(if (nzchar(metrics)) paste0(" · ", metrics) else ""),
           shiny::span(class = "smt-muted", " · open Run power… for plots")
         ),
@@ -2388,7 +2410,11 @@ smt_power_recommend_ui <- function(pw, compact = FALSE) {
     return(shiny::tagList(
       shiny::div(
         class = "smt-power-recommend",
-        shiny::tags$strong(sprintf("Recommended N* = %d", as.integer(rec))),
+        shiny::tags$strong(sprintf(
+          "Recommended N* = %d — %s",
+          as.integer(rec),
+          power_n_recruit_gloss()
+        )),
         shiny::span(detail)
       ),
       edge_ui,
@@ -2406,7 +2432,7 @@ smt_power_recommend_ui <- function(pw, compact = FALSE) {
       return(shiny::tagList(
         shiny::div(
           class = "smt-power-recommend smt-power-recommend-miss",
-          shiny::tags$strong("N* exceeds Max sample"),
+          shiny::tags$strong("N* exceeds Max participants"),
           shiny::span(class = "smt-muted", " · open Run power… for details")
         ),
         edge_ui,
@@ -2416,8 +2442,10 @@ smt_power_recommend_ui <- function(pw, compact = FALSE) {
     return(shiny::tagList(
       shiny::div(
         class = "smt-power-recommend smt-power-recommend-miss",
-        shiny::tags$strong("N* exceeds Max sample."),
-        shiny::span(paste0(msg, " Raise Max sample or effect sizes for ", rule_txt, "."))
+        shiny::tags$strong("N* exceeds Max participants."),
+        shiny::span(paste0(
+          msg, " Raise Max participants or effect sizes for ", rule_txt, "."
+        ))
       ),
       edge_ui,
       outcome_sd_ui
@@ -2439,7 +2467,7 @@ smt_power_recommend_ui <- function(pw, compact = FALSE) {
       class = "smt-power-recommend smt-power-recommend-miss",
       shiny::tags$strong("No recommended N."),
       shiny::span(sprintf(
-        " Raise Max sample, Samples, or effect sizes until the curves reach %s.",
+        " Raise Max participants, Participants (N), or effect sizes until the curves reach %s.",
         rule_txt
       ))
     ),
@@ -2574,8 +2602,13 @@ smt_power_modal <- function(reps = 100L,
         shiny::p(
           class = "smt-power-modal-lead",
           sprintf(
-            "Monte Carlo detection curve for confirmatory links. Uses Samples = %s from the Simulation panel (seed, outcome SD) and Expected effects (Expected effects\u2026; raw b means).",
-            format(sim_n, big.mark = ",")
+            paste0(
+              "Monte Carlo detection curve for confirmatory links. Uses Participants (N) = %s ",
+              "from the Simulation panel (seed, outcome SD) and Expected effects ",
+              "(Expected effects\u2026; raw b means). N and N* are %s."
+            ),
+            format(sim_n, big.mark = ","),
+            power_n_recruit_gloss()
           )
         )
       ),
@@ -2603,7 +2636,7 @@ smt_power_modal <- function(reps = 100L,
         ),
         shiny::numericInput(
           "power_max_n",
-          "Max sample (N cap)",
+          "Max participants (N cap)",
           value = n_cap,
           min = 10,
           max = 100000,
@@ -2612,8 +2645,9 @@ smt_power_modal <- function(reps = 100L,
         )
       ),
       shiny::helpText(
-        "Search evaluates low-N anchors plus min(Samples, Max sample), then curve-fits N* ",
-        "and resamples that point. Evaluations never exceed Max sample."
+        "Search evaluates low-N anchors plus min(Participants N, Max participants), then curve-fits N* ",
+        "(", power_n_recruit_gloss(short = TRUE), ") and resamples that point. ",
+        "Evaluations never exceed Max participants."
       ),
       shiny::div(
         class = "smt-btn-row",

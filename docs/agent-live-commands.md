@@ -112,7 +112,7 @@ All actions return a list with at least `id`, `ok`, `action`, and usually `messa
 | `set_edge_prior` | `id` **or** `from`+`to`, `mean`, `sd`, optional `scale` (`raw`/`std`), `family`, `mean2`/`sd2`/`mean3`/`sd3` | Stores entered Expected effect (linear + poly); omit `scale` to keep the edge's current `prior_scale` (new edges are `raw`). Sim/power/Bayes infer raw when `std`. Null links force means to 0. |
 | `set_edge_rel_kind` | `id` **or** `from`+`to`, `rel_kind` | e.g. `linear` |
 | `clear_fit` | — | Drop fit / power results |
-| `simulate` | optional `n`, `seed` | Simulate from priors + fit |
+| `simulate` | optional `n`, `seed` | Simulate from priors + fit (`n` = total participants for the whole study, not per between-group; with Intra factors, rows = `n` × within cells) |
 | `run` | — | Fit current analysis data |
 | `cancel_power` | — | Request cancel of in-flight power |
 

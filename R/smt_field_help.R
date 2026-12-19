@@ -283,6 +283,22 @@ smt_field_help_topics <- function() {
         )
       )
     ),
+    sim_n = list(
+      title = "Participants (N)",
+      lead = paste(
+        "Total number of participants to recruit for the whole study — not the n",
+        "per between-subjects level. Power analysis N and N* use the same unit.",
+        "With any Intra factor, N is subjects and rows = N × within-subject cells;",
+        "with only Inter factors, N is rows (one per participant)."
+      )
+    ),
+    power_max_n = list(
+      title = "Max participants (N cap)",
+      lead = paste(
+        "Hard ceiling for power search and recommended N*. Same unit as Participants (N):",
+        "total participants for the whole study, not per between-group."
+      )
+    ),
     outcome_family = list(
       title = "Outcome model",
       lead = paste(

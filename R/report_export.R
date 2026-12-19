@@ -255,7 +255,11 @@ format_power_recommend_text <- function(pw) {
       ""
     }
     return(sprintf(
-      "Recommended $N^* = %d$%s under %s.",
+      paste0(
+        "Recommended $N^* = %d$%s under %s — ",
+        "total participants to recruit for the whole study ",
+        "(not per between-group)."
+      ),
       as.integer(rec), detail, rule_txt
     ))
   }
@@ -263,8 +267,8 @@ format_power_recommend_text <- function(pw) {
     raw <- pw$recommended_n_raw %||% attr(pw$power, "recommended_n_raw")
     return(sprintf(
       paste0(
-        "$N^*$ exceeds Max sample. Curve-fit estimate $\\approx$ %s ",
-        "but search is capped at %s. Raise Max sample or effect sizes for %s."
+        "$N^*$ exceeds Max participants. Curve-fit estimate $\\approx$ %s ",
+        "but search is capped at %s. Raise Max participants or effect sizes for %s."
       ),
       if (is.finite(raw)) format(as.integer(raw), big.mark = ",") else "?",
       if (is.finite(n_cap)) format(as.integer(n_cap), big.mark = ",") else "the cap",
@@ -272,7 +276,10 @@ format_power_recommend_text <- function(pw) {
     ))
   }
   sprintf(
-    "No recommended $N$. Raise Max sample, Samples, or effect sizes until the curves reach %s.",
+    paste0(
+      "No recommended $N$. Raise Max participants, Participants (N), or effect sizes ",
+      "until the curves reach %s."
+    ),
     rule_txt
   )
 }

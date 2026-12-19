@@ -316,12 +316,13 @@ smt_ui <- function() {
               ),
               shiny::div(
                 title = paste(
-                  "Rows when all factors are Inter. Subjects when any factor is Intra",
-                  "(rows = subjects \u00d7 within-subject cells)."
+                  "Total participants to recruit for the whole study (not per between-group).",
+                  "With Intra factors: N = subjects; rows = N \u00d7 within-subject cells.",
+                  "With only Inter factors: N = rows (one per participant)."
                 ),
                 shiny::numericInput(
                   "sim_n",
-                  "Samples",
+                  "Participants (N)",
                   value = 500,
                   min = 10,
                   max = 100000,
@@ -2618,7 +2619,7 @@ smt_server <- function(input, output, session) {
     n_cap <- input$power_max_n
     if (is.null(seed) || !is.finite(seed)) seed <- -1
     if (is.null(n_max) || !is.finite(n_max) || n_max < 10) {
-      msg <- "Power analysis needs Samples of at least 10."
+      msg <- "Power analysis needs at least 10 participants (N)."
       status(msg)
       power_modal_status_rv(msg)
       return()
@@ -2750,15 +2751,19 @@ smt_server <- function(input, output, session) {
           }
           rec_txt <- if (!is.null(rec) && length(rec) == 1L && is.finite(rec)) {
             metrics <- format_power_metrics_at_n(pw$power, pw$fdr, rec)
+            gloss <- power_n_recruit_gloss(short = TRUE)
             if (nzchar(metrics)) {
-              sprintf(" · recommended N* = %d (%s)", as.integer(rec), metrics)
+              sprintf(
+                " · recommended N* = %d %s (%s)",
+                as.integer(rec), gloss, metrics
+              )
             } else {
-              sprintf(" · recommended N* = %d", as.integer(rec))
+              sprintf(" · recommended N* = %d %s", as.integer(rec), gloss)
             }
           } else if (isTRUE(pw$n_cap_hit)) {
             raw <- pw$recommended_n_raw
             sprintf(
-              " · N* ≈ %s exceeds Max sample (%d)",
+              " · N* ≈ %s exceeds Max participants (%d)",
               if (is.finite(raw)) format(as.integer(raw), big.mark = ",") else "?",
               as.integer(pw$n_cap %||% n_cap)
             )
@@ -3795,7 +3800,7 @@ smt_server <- function(input, output, session) {
         if (identical(design_mode, "intra")) {
           "Exact counts per level within each subject. Several Intra factors expand their Cartesian product (cell weight = product of counts). Prefer 1 of each for a balanced repeated-measures factorial."
         } else {
-          "Exact counts tile a balanced between-subject assignment (recycled to Samples)."
+          "Exact counts tile a balanced between-subject assignment (recycled to Participants N)."
         }
       } else if (identical(design_mode, "intra")) {
         "Probability mode on Intra still expands every level combination once per subject (balanced cells). Use Exact counts for unequal within-subject repetitions."

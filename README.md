@@ -13,7 +13,7 @@ Visual path / SEM workbench for R: draw the model, set expected effects as prior
 - **Simulation from expected `b`** — unstandardized slopes (also used as normal priors under Bayesian); treatment contrasts for factors; Inter / Intra allocation with probability or exact level counts
 - **Conditional / marginal & mediation plots** — inspect a link with prior band and fit overlay; path tables include via / total effects when mediators are present
 - **Pedagogical field help** — clickable `?` modals on controls (priors, ROPE, BF₁₀, MCMC, …)
-- **Confirmatory power analysis** — Monte Carlo power and false-detection curves (effects set to 0), with a recommended **N\***
+- **Confirmatory power analysis** — Monte Carlo power and false-detection curves (effects set to 0), with a recommended **N\*** (total participants to recruit for the whole study, not per between-group)
 
 Works anywhere R runs (Linux, Windows, macOS). If no system browser is configured, `run_app()` still starts and prints the URL.
 
@@ -51,7 +51,7 @@ Expected effects can be entered as raw **`b`** or standardized **β** (stored as
   <img src="man/figures/readme-fdr.png" alt="Null false-detection rates by sample size" width="700"/>
 </p>
 
-**Run power…** estimates detection power under your expected effects and, with confirmatory effects set to 0, the rate of detecting *k* spurious links. In **Model comparison** mode, power applies the Min Σw floor only when **Reject links with Σw below threshold** is on (default); then N\* can target both power ≥ 80% and P(0 false detections) ≥ 95%. Under p-values, N\* uses power ≥ 80% only.
+**Run power…** estimates detection power under your expected effects and, with confirmatory effects set to 0, the rate of detecting *k* spurious links. In **Model comparison** mode, power applies the Min Σw floor only when **Reject links with Σw below threshold** is on (default); then N\* can target both power ≥ 80% and P(0 false detections) ≥ 95%. Under p-values, N\* uses power ≥ 80% only. **N / N\*** is always the total number of participants to recruit for the whole study (not the n per between-subjects level; with Intra factors, rows = N × within-subject cells).
 
 ## Install
 
@@ -103,7 +103,7 @@ Stop the app from the R console with **Esc** (RStudio / Positron) or **Ctrl+C** 
 3. On **Model**, drag between ports. Choose link role: Fixed / Confirmatory / Null (predicted absence) / Exploratory / Measurement. Pick a **Framework** (p-values, Model comparison (AIC/BIC), or Bayesian).
 4. Open **Expected effects…** on a structural link (or from **Run power…**) to set means and uncertainty as raw `b` or standardized β. Null links lock Expected means at 0 and are omitted from that modal.
 5. **Run** on loaded data, or **Simulate** from the generative settings, then inspect the canvas, equations, path-coefficient table, and link plots (plus MCMC/PPC under Bayesian).
-6. Optionally **Run power…** for confirmatory N\*. Use **Prepare** to wrangle columns before mapping, and pin Results blocks into **Report** when you want an exportable write-up.
+6. Optionally **Run power…** for confirmatory N\* (total participants to recruit). Use **Prepare** to wrangle columns before mapping, and pin Results blocks into **Report** when you want an exportable write-up.
 
 **Save project** / **Open project** stores the graph (nodes, links, priors, sim knobs) as JSON — not the Analysis-panel Framework / α / MCMC settings, and not the data table (open CSV/Excel/RDS separately).
 

@@ -467,7 +467,7 @@ sim_generate_measurement_indicators <- function(state, dat) {
 #' optional `sim_min` / `sim_max` when set.
 #' Exogenous categorical/binary: probability (`sim_level_props`) or exact
 #' (`sim_level_counts`) allocation; `sim_design_mode` `"intra"` factors expand
-#' a within-subject Cartesian design (Samples = subjects), `"inter"` factors
+#' a within-subject Cartesian design (Participants N = subjects), `"inter"` factors
 #' are assigned once per subject (or once per row when all factors are inter).
 #' Structural DVs (topo order): `sim_intercept` + edge prior means × predictors —
 #' unstandardized continuous mains (`b` on mean-centered X), treatment-coded
