@@ -339,3 +339,38 @@ test_that("apply_confirmatory_p_adjust preserves pvalue_raw on edges", {
   expect_equal(out$state$edges$pvalue_raw, c(0.01, 0.04))
   expect_true(all(out$state$edges$pvalue >= out$state$edges$pvalue_raw - 1e-12))
 })
+
+test_that("Holm mute uses adjusted p and label shows adj when raw p < alpha", {
+  # Two confirmatory links: raw 0.03 and 0.04 → Holm adj both 0.06 (cummax).
+  # Raw looks significant, but canvas mute + label must follow adjusted p.
+  st <- StructuralModelTester:::empty_model_state()
+  st <- StructuralModelTester:::add_node(st, "X", kind = "observed")
+  st <- StructuralModelTester:::add_node(st, "Z", kind = "observed")
+  st <- StructuralModelTester:::add_node(st, "Y", kind = "observed")
+  st <- StructuralModelTester:::add_edge(st, "X", "Y", type = "confirmatory")
+  st <- StructuralModelTester:::add_edge(st, "Z", "Y", type = "confirmatory")
+  st$edges$pvalue <- c(0.03, 0.04)
+  st$edges$estimate <- c(10.8, 0.5)
+  st$edges$se <- c(5.15, 0.2)
+  st$edges$status <- "included"
+  st$edges$label <- c(
+    "C 10.80 (SE=5.15, p=0.030)",
+    "C 0.50 (SE=0.20, p=0.040)"
+  )
+  out <- StructuralModelTester:::apply_confirmatory_p_adjust(st, NULL, method = "holm")
+  st2 <- StructuralModelTester:::refresh_confirmatory_pvalue_labels(out$state)
+  alpha <- 0.05
+  expect_true(all(st2$edges$pvalue_raw < alpha))
+  expect_true(all(st2$edges$pvalue > alpha))
+  expect_identical(
+    StructuralModelTester:::edge_color(st2$edges[1, , drop = FALSE], alpha = alpha),
+    "#B0B0B0"
+  )
+  expect_identical(
+    StructuralModelTester:::edge_color(st2$edges[2, , drop = FALSE], alpha = alpha),
+    "#B0B0B0"
+  )
+  expect_match(st2$edges$label[[1]], "adj=", fixed = TRUE)
+  expect_match(st2$edges$label[[2]], "adj=", fixed = TRUE)
+  expect_false(grepl("p=0\\.030\\)", st2$edges$label[[1]]))
+})

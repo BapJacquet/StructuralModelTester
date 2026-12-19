@@ -176,7 +176,8 @@ smt_field_help_topics <- function() {
       lead = paste(
         "Several confirmatory paths inflate the chance of at least one false",
         "“significant” result. This adjusts confirmatory p-values used on the",
-        "canvas, coefficient table, and power detection."
+        "canvas (including gray-mute vs α), coefficient table, and power detection.",
+        "When raw and adjusted differ, link labels show both (`p=…, adj=…`)."
       ),
       options = list(
         list(

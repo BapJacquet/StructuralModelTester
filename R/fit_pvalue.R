@@ -53,6 +53,11 @@ fit_pvalue_model <- function(state, data, alpha = 0.05, mark_nonsig = TRUE,
   adj <- apply_confirmatory_p_adjust(state2, fitted$estimates, method = conf_adjust)
   state2 <- adj$state
   fitted$estimates <- adj$estimates
+  # Labels were built from raw p before adjust; sync so canvas text matches the
+  # p used for gray-mute (edge$pvalue after Holm/Bonferroni/BH).
+  if (!identical(conf_adjust, "none")) {
+    state2 <- refresh_confirmatory_pvalue_labels(state2)
+  }
   # Canvas mutes confirmatory links with p > α (gray); exploratory may also be excluded.
   # Null links: p ≥ α = undecided (stay included); p < α = null rejected (excluded).
   state2$pvalue_alpha <- as.numeric(alpha)
@@ -166,6 +171,41 @@ apply_confirmatory_p_adjust <- function(state, estimates, method = "none") {
     }
   }
   list(state = state, estimates = estimates)
+}
+
+#' Rewrite confirmatory canvas labels after multiplicity adjustment
+#'
+#' [apply_estimates_to_edges()] stamps labels with the unadjusted p. After
+#' [apply_confirmatory_p_adjust()], `edge$pvalue` holds the adjusted value used
+#' by [edge_color()] for gray-mute — refresh the `p=` text so it cannot disagree.
+#' When raw and adjusted differ, show both (`p=…, adj=…`).
+#' @keywords internal
+refresh_confirmatory_pvalue_labels <- function(state) {
+  if (is.null(state) || !nrow(state$edges)) return(state)
+  has_raw <- "pvalue_raw" %in% names(state$edges)
+  for (i in seq_len(nrow(state$edges))) {
+    if (!identical(as.character(state$edges$type[[i]]), "confirmatory")) next
+    lab <- as.character(state$edges$label[[i]] %||% "")
+    if (!nzchar(lab) || !grepl(", p=", lab, fixed = TRUE)) next
+    pv <- suppressWarnings(as.numeric(state$edges$pvalue[[i]]))
+    if (!is.finite(pv)) next
+    raw <- if (has_raw) {
+      suppressWarnings(as.numeric(state$edges$pvalue_raw[[i]]))
+    } else {
+      NA_real_
+    }
+    p_txt <- if (is.finite(raw) && abs(raw - pv) > 1e-12) {
+      sprintf("p=%s, adj=%s", format_pvalue(raw), format_pvalue(pv))
+    } else {
+      sprintf("p=%s", format_pvalue(pv))
+    }
+    state$edges$label[[i]] <- sub(
+      ", p=[^)]+\\)$",
+      paste0(", ", p_txt, ")"),
+      lab
+    )
+  }
+  state
 }
 
 #' @keywords internal
