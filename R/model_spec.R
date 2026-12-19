@@ -76,7 +76,7 @@ build_lavaan_syntax <- function(state, include_edge_ids = NULL) {
   }
 
   if (nrow(struct)) {
-    # Skip definitional wires into interaction operators (product is precomputed)
+    # Skip definitional wires into interaction operators (fit uses A:B terms)
     is_def <- vapply(struct$to, function(id) is_interaction_node(state, id), logical(1))
     struct_reg <- struct[!is_def, , drop = FALSE]
     if (nrow(struct_reg)) {
@@ -322,10 +322,8 @@ prepare_analysis_data <- function(state, data) {
         call. = FALSE
       )
     }
+    # Interactions are fit as formula A:B terms (no precomputed ix product column)
     if (interaction_involves_categorical(state, out, ix_id)) next
-    pname <- lavaan_var_name(state, ix_id)
-    out[[pname]] <- factor_numeric_for_product(out[[col_a]], center = TRUE) *
-      factor_numeric_for_product(out[[col_b]], center = TRUE)
   }
 
   # Polynomial powers for continuous predictors / interaction products

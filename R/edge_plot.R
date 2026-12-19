@@ -2000,8 +2000,43 @@ interaction_binary_x_overlay_lines <- function(state, ix_id, to_id, to_level,
       " fit=", paste(class(fit)[1:min(2L, length(class(fit)))], collapse = "/")
     )
   }
-  # Track plotted points: cell medians on unit01*/beta (floor-piled swarms),
-  # otherwise cell means / lm / glm.
+  # Prefer emmeans on the response scale (standard R A:B fits)
+  if (!is.null(fit)) {
+    hold <- list()
+    if (!is.null(state) && !is.null(ix_id) && !is.null(to_id)) {
+      hold_ids <- tryCatch(
+        co_predictor_ids_to_hold(state, ix_id, to_id, to_level = to_level),
+        error = function(e) character()
+      )
+      if (length(hold_ids)) {
+        hs <- tryCatch(
+          emmeans_hold_specs(state, NULL, fit, hold_ids),
+          error = function(e) NULL
+        )
+        if (!is.null(hs)) hold <- hs$at %||% list()
+      }
+    }
+    em_df <- tryCatch(
+      emmeans_interaction_simple_slopes(
+        fit, state, ix_id, x_id, z_id,
+        group_levels = group_levels,
+        hold_at = hold
+      ),
+      error = function(e) {
+        if (exists("smt_debug", mode = "function")) {
+          smt_debug("ix overlay emmeans failed: ", e$message)
+        }
+        NULL
+      }
+    )
+    if (!is.null(em_df) && nrow(em_df)) {
+      if (exists("smt_debug", mode = "function")) {
+        smt_debug("ix overlay using emmeans type=response")
+      }
+      return(em_df[, c("x", "y", "z"), drop = FALSE])
+    }
+  }
+  # No fit / emmeans unavailable: cell medians on unit01*/beta, else means
   loc <- if (edge_plot_is_unit01_response(state, to_id, y_family, y_binary) ||
                identical(link, "logit")) {
     "median"

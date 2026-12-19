@@ -565,6 +565,58 @@ test_that("beta interaction overlays use logit link, not identity", {
   expect_true(all(good$y < 0.01))
 })
 
+test_that("interactions fit as formula A:B and emmeans type=response works", {
+  skip_if_not_installed("glmmTMB")
+  skip_if_not_installed("emmeans")
+  set.seed(11)
+  n <- 120L
+  dat <- data.frame(
+    ForceArgument = factor(rep(c("Faible", "Fort"), length.out = n)),
+    Condition = factor(rep(c("Libre", "Guidée"), each = n / 2L)),
+    Revision = pmin(pmax(rbeta(n, 2, 2) * 100, 0.1), 99.9),
+    id = factor(rep(seq_len(n / 2L), each = 2L))
+  )
+  st <- StructuralModelTester:::empty_model_state()
+  for (nm in c("ForceArgument", "Condition", "Revision")) {
+    st <- StructuralModelTester:::add_node(
+      st, nm, kind = "observed", observed_column = nm
+    )
+  }
+  st <- StructuralModelTester:::set_node_outcome_family(st, "Revision", "beta")
+  st <- StructuralModelTester:::set_node_dv_transform(
+    st, "Revision", "unit01_open", min = 0, max = 100
+  )
+  st <- StructuralModelTester:::add_interaction_node(st)
+  ix <- st$nodes$id[st$nodes$node_kind == "interaction"][[1]]
+  st <- StructuralModelTester:::add_edge(
+    st, "ForceArgument", ix, type = "confirmatory", to_port = "a"
+  )
+  st <- StructuralModelTester:::add_edge(
+    st, "Condition", ix, type = "confirmatory", to_port = "b"
+  )
+  st <- StructuralModelTester:::add_edge(st, "Condition", "Revision", type = "confirmatory")
+  st <- StructuralModelTester:::add_edge(st, "ForceArgument", "Revision", type = "confirmatory")
+  st <- StructuralModelTester:::add_edge(st, ix, "Revision", type = "confirmatory")
+  res <- StructuralModelTester:::fit_pvalue_model(st, dat, mark_nonsig = FALSE)
+  fit <- res$fit[["Revision"]]
+  expect_true(inherits(fit, "glmmTMB"))
+  fml <- as.character(stats::formula(fit))
+  ftxt <- paste(fml, collapse = " ")
+  expect_true(grepl("Condition:ForceArgument|ForceArgument:Condition", ftxt))
+  expect_false(grepl("ix__", ftxt, fixed = TRUE))
+  # Estimate mapped back onto the × → DV edge
+  est <- res$state$edges$estimate[
+    res$state$edges$from == ix & res$state$edges$to == "Revision"
+  ]
+  expect_true(is.finite(est[[1]]))
+  # emmeans response cell means
+  em <- emmeans::emmeans(fit, ~ ForceArgument * Condition, type = "response")
+  s <- as.data.frame(summary(em, type = "response"))
+  expect_true(nrow(s) >= 4L)
+  ycol <- if ("response" %in% names(s)) "response" else "emmean"
+  expect_true(all(s[[ycol]] > 0 & s[[ycol]] < 1))
+})
+
 test_that("ggplot layers: beta interaction lines sit on the point-cloud medians", {
   # End-to-end: build the real plot and compare layer y to cell medians.
   # Regression for "lines miss the swarm" (means pulled up by outliers / identity β).

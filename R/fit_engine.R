@@ -1023,7 +1023,8 @@ interaction_factor_series <- function(state, dat, node_id, level = NA_character_
         list(
           tag = sanitize_id(lv),
           level = as.character(lv),
-          values = as.numeric(as.character(x) == as.character(lv))
+          values = as.numeric(as.character(x) == as.character(lv)),
+          col_name = dummy_col_name(col, lv)
         )
       })
       return(out)
@@ -1049,7 +1050,8 @@ interaction_factor_series <- function(state, dat, node_id, level = NA_character_
     return(list(list(
       tag = sanitize_id(level),
       level = as.character(level),
-      values = as.numeric(as.character(x) == as.character(level))
+      values = as.numeric(as.character(x) == as.character(level)),
+      col_name = dummy_col_name(col, level)
     )))
   }
 
@@ -1071,20 +1073,28 @@ interaction_factor_series <- function(state, dat, node_id, level = NA_character_
     return(list(list(
       tag = if (!is.na(one) && nzchar(one)) sanitize_id(one) else "bin",
       level = if (is.na(one) || !nzchar(one)) NA_character_ else as.character(one),
-      values = as.numeric(binary01_for_node(state, node_id, x))
+      values = as.numeric(binary01_for_node(state, node_id, x)),
+      col_name = col
     )))
   }
   list(list(
     tag = "num",
     level = NA_character_,
-    values = factor_numeric_for_product(x, center = TRUE)
+    # Standard R A:B uses the same numeric coding as the main effect (no
+    # extra mean-centering only for the product).
+    values = factor_numeric_for_product(x, center = FALSE),
+    col_name = col
   ))
 }
 
-#' Expand an interaction node into product term columns
+#' Expand an interaction node into standard R `A:B` formula terms
 #'
-#' Omnibus categorical sides produce one product per non-base level (jointly
-#' tested). Split categorical sides produce a single product for that level.
+#' Emits `side_a:side_b` terms (like `ForceArgument:Condition`) so emmeans
+#' `type = "response"` works out of the box. Coded side columns are written
+#' into `local_dat` (0/1 for binary / categorical dummies; numeric for
+#' continuous). Omnibus categorical sides still expand to one term per
+#' non-base level (jointly tested).
+#'
 #' @return list(data, term_names, term_meta, omnibus_terms)
 #' @keywords internal
 expand_interaction_terms <- function(state, dat, ix_id, local_dat) {
@@ -1110,14 +1120,14 @@ expand_interaction_terms <- function(state, dat, ix_id, local_dat) {
   term_meta <- list()
   for (sa in series_a) {
     for (sb in series_b) {
-      nm <- if (length(series_a) == 1L && length(series_b) == 1L &&
-                 is.na(sa$level) && is.na(sb$level)) {
-        ix_nm
-      } else {
-        paste0(sanitize_id(ix_nm), "__", sa$tag, "_x_", sb$tag)
-      }
-      local_dat[[nm]] <- as.numeric(sa$values) * as.numeric(sb$values)
-      # Level tag for table / omnibus contrast rows
+      nm_a <- sa$col_name %||% lavaan_var_name(state, fac$a)
+      nm_b <- sb$col_name %||% lavaan_var_name(state, fac$b)
+      local_dat[[nm_a]] <- as.numeric(sa$values)
+      local_dat[[nm_b]] <- as.numeric(sb$values)
+      # Standard R interaction term. model.matrix alphabetizes the pair
+      # (ForceArgument:Condition → Condition:ForceArgument), so sort here
+      # so term_names match coef rownames for estimate mapping.
+      nm <- paste(sort(c(nm_a, nm_b)), collapse = ":")
       lv <- if (!is.na(sa$level) && !is.na(sb$level)) {
         paste0(sa$level, "\u00D7", sb$level)
       } else if (!is.na(sa$level)) {
@@ -1128,7 +1138,10 @@ expand_interaction_terms <- function(state, dat, ix_id, local_dat) {
         NA_character_
       }
       term_names <- c(term_names, nm)
-      term_meta[[nm]] <- list(rhs = ix_nm, level = lv, kind = "effect")
+      term_meta[[nm]] <- list(
+        rhs = ix_nm, level = lv, kind = "effect",
+        side_a = nm_a, side_b = nm_b
+      )
     }
   }
   omnibus_terms <- if ((a_omni || b_omni) && length(term_names) > 0L) {
@@ -2069,30 +2082,20 @@ build_path_terms <- function(state, dat, preds, response_level = NA_character_) 
   for (i in seq_len(nrow(preds))) {
     from_id <- preds$from[i]
 
-    # Interaction product(s) — may expand to multiple terms when categorical
+    # Interaction → standard R A:B terms (emmeans-friendly)
     if (is_interaction_node(state, from_id)) {
-      if (interaction_involves_categorical(state, dat, from_id)) {
-        ix_exp <- expand_interaction_terms(state, dat, from_id, local_dat)
-        local_dat <- ix_exp$data
-        for (nm in ix_exp$term_names) {
-          if (!nm %in% term_names) {
-            term_names <- c(term_names, nm)
-            term_meta[[nm]] <- ix_exp$term_meta[[nm]]
-          }
+      ix_exp <- expand_interaction_terms(state, dat, from_id, local_dat)
+      local_dat <- ix_exp$data
+      for (nm in ix_exp$term_names) {
+        if (!nm %in% term_names) {
+          term_names <- c(term_names, nm)
+          term_meta[[nm]] <- ix_exp$term_meta[[nm]]
         }
-        if (length(ix_exp$omnibus_terms)) {
-          omnibus_groups[[lavaan_var_name(state, from_id)]] <- ix_exp$omnibus_terms
-        }
-        next
       }
-      fac <- interaction_factors(state, from_id)
-      if (is.na(fac$a) || is.na(fac$b) || !nzchar(fac$a) || !nzchar(fac$b)) {
-        stop(
-          "Interaction '", node_display_name(state, from_id),
-          "' needs two predictors wired into its input ports.",
-          call. = FALSE
-        )
+      if (length(ix_exp$omnibus_terms)) {
+        omnibus_groups[[lavaan_var_name(state, from_id)]] <- ix_exp$omnibus_terms
       }
+      next
     }
 
     xn <- lavaan_var_name(state, from_id)

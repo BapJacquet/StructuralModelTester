@@ -790,6 +790,130 @@ partial_residual_xy <- function(fit, focal) {
   data.frame(x = x[ok], y = y[ok], stringsAsFactors = FALSE)
 }
 
+#' Interaction simple slopes via emmeans on the response scale
+#'
+#' With formula terms `A + B + A:B`, `emmeans(~ A * B, type = "response")`
+#' returns cell means on the plot scale. Used for × → DV overlays.
+#'
+#' @return data.frame with `x`, `y`, `z` (and optional ymin/ymax), or NULL
+#' @keywords internal
+emmeans_interaction_simple_slopes <- function(fit, state, ix_id, x_id, z_id,
+                                              group_levels = NULL,
+                                              hold_at = list(),
+                                              dodge_width = interaction_cat_dodge_width()) {
+  if (is.null(fit) || !requireNamespace("emmeans", quietly = TRUE)) {
+    return(NULL)
+  }
+  if (inherits(fit, c("clm", "clmm"))) return(NULL)
+  x_nm <- tryCatch(lavaan_var_name(state, x_id), error = function(e) NA_character_)
+  z_nm <- tryCatch(lavaan_var_name(state, z_id), error = function(e) NA_character_)
+  if (is.na(x_nm) || is.na(z_nm) || !nzchar(x_nm) || !nzchar(z_nm)) {
+    return(NULL)
+  }
+  mf <- path_model_frame(fit)
+  if (is.null(mf) || !x_nm %in% names(mf) || !z_nm %in% names(mf)) {
+    return(NULL)
+  }
+
+  # Binary / 0-1 coded sides: grid at 0 and 1
+  x_vals <- sort(unique(as.numeric(mf[[x_nm]])))
+  z_vals <- sort(unique(as.numeric(mf[[z_nm]])))
+  x_vals <- x_vals[is.finite(x_vals)]
+  z_vals <- z_vals[is.finite(z_vals)]
+  if (length(x_vals) < 2L || length(z_vals) < 2L) {
+    # Fall back to 0/1 treatment coding
+    x_vals <- c(0, 1)
+    z_vals <- c(0, 1)
+  } else {
+    x_vals <- range(x_vals)
+    z_vals <- range(z_vals)
+  }
+
+  if (is.null(group_levels) || length(group_levels) < 2L) {
+    group_levels <- c("0", "1")
+  }
+  group_levels <- as.character(group_levels)
+  g_ref <- group_levels[[1]]
+  g_act <- group_levels[[min(2L, length(group_levels))]]
+
+  at <- hold_at %||% list()
+  at[[x_nm]] <- x_vals
+  at[[z_nm]] <- z_vals
+
+  use_response <- path_fit_use_response_scale(fit)
+  specs <- stats::as.formula(paste("~", x_nm, "*", z_nm))
+  em <- tryCatch(
+    {
+      rg <- emmeans::ref_grid(fit, at = at)
+      emmeans::emmeans(rg, specs)
+    },
+    error = function(e) {
+      if (exists("smt_debug", mode = "function")) {
+        smt_debug("emmeans_interaction_simple_slopes failed: ", e$message)
+      }
+      NULL
+    }
+  )
+  if (is.null(em)) return(NULL)
+  s <- tryCatch(
+    summary(em, type = if (use_response) "response" else "link"),
+    error = function(e) tryCatch(summary(em), error = function(e2) NULL)
+  )
+  if (is.null(s) || !nrow(s)) return(NULL)
+  s <- as.data.frame(s)
+  ycol <- if ("response" %in% names(s)) {
+    "response"
+  } else if ("emmean" %in% names(s)) {
+    "emmean"
+  } else if ("prob" %in% names(s)) {
+    "prob"
+  } else if ("rate" %in% names(s)) {
+    "rate"
+  } else {
+    return(NULL)
+  }
+  if (!x_nm %in% names(s) || !z_nm %in% names(s)) return(NULL)
+
+  offs <- interaction_group_dodge_offsets(group_levels, dodge_width)
+  z_num <- suppressWarnings(as.numeric(s[[z_nm]]))
+  z_is_act <- if (all(is.finite(z_num))) {
+    z_num >= mean(range(z_vals))
+  } else {
+    as.integer(as.factor(s[[z_nm]])) > 1L
+  }
+  x_num <- suppressWarnings(as.numeric(s[[x_nm]]))
+  if (!all(is.finite(x_num))) {
+    x_num <- as.numeric(as.factor(s[[x_nm]])) - 1
+  }
+  # Map to plot 0/1 axis
+  x01 <- if (diff(range(x_vals)) > 0) {
+    (x_num - min(x_vals)) / diff(range(x_vals))
+  } else {
+    x_num
+  }
+
+  out <- data.frame(
+    x = x01,
+    y = as.numeric(s[[ycol]]),
+    z = factor(
+      ifelse(z_is_act, g_act, g_ref),
+      levels = group_levels
+    ),
+    stringsAsFactors = FALSE
+  )
+  for (g in group_levels) {
+    off <- unname(offs[[g]])
+    if (length(off) == 1L && is.finite(off)) {
+      hit <- as.character(out$z) == g
+      out$x[hit] <- out$x[hit] + off
+    }
+  }
+  bounds <- emmeans_summary_ci_bounds(s, ycol)
+  out$ymin <- as.numeric(bounds$lo)
+  out$ymax <- as.numeric(bounds$hi)
+  out
+}
+
 #' ggplot layers for an emmeans curve / categorical means
 #' @keywords internal
 emmeans_fit_layers <- function(curve_df, categorical = FALSE,

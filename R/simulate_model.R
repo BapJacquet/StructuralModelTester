@@ -220,11 +220,11 @@ sim_interaction_factor_series <- function(state, dat, node_id,
     return(list(as.numeric(binary01_for_node(state, node_id, x))))
   }
 
-  # Continuous: mean-centered product coding (same as factor_numeric_for_product)
+  # Continuous: same numeric coding as the fit (raw; formula A:B)
   xv <- suppressWarnings(as.numeric(x))
   ok <- is.finite(xv)
   out <- rep(0, n)
-  if (any(ok)) out[ok] <- xv[ok] - mean(xv[ok])
+  if (any(ok)) out[ok] <- xv[ok]
   list(out)
 }
 
