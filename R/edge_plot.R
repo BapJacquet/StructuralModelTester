@@ -1303,7 +1303,15 @@ interaction_group_dodge_offsets <- function(group_levels,
 #' Jittered raw points + mean + 95% CI for categorical/binary X interaction plots
 #' @keywords internal
 interaction_categorical_x_layers <- function(y_binary = FALSE,
-                                             dodge = interaction_cat_dodge_width()) {
+                                             dodge = interaction_cat_dodge_width(),
+                                             summary = c("mean", "median")) {
+  summary <- match.arg(summary)
+  fun <- if (identical(summary, "median")) stats::median else mean
+  fun.data <- if (identical(summary, "median")) {
+    median_iqr_fun
+  } else {
+    mean_ci95_fun
+  }
   list(
     ggplot2::geom_point(
       position = ggplot2::position_jitterdodge(
@@ -1315,18 +1323,33 @@ interaction_categorical_x_layers <- function(y_binary = FALSE,
       size = 1.45
     ),
     ggplot2::stat_summary(
-      fun = mean,
+      fun = fun,
       geom = "point",
       size = 3.8,
       position = ggplot2::position_dodge(width = dodge)
     ),
     ggplot2::stat_summary(
-      fun.data = mean_ci95_fun,
+      fun.data = fun.data,
       geom = "errorbar",
       width = 0.16,
       linewidth = 0.75,
       position = ggplot2::position_dodge(width = dodge)
     )
+  )
+}
+
+#' Median ± IQR for categorical interaction summaries (skewed beta / unit01*)
+#' @keywords internal
+median_iqr_fun <- function(x) {
+  x <- as.numeric(x)
+  x <- x[is.finite(x)]
+  if (!length(x)) {
+    return(data.frame(y = NA_real_, ymin = NA_real_, ymax = NA_real_))
+  }
+  data.frame(
+    y = stats::median(x),
+    ymin = unname(stats::quantile(x, 0.25, names = FALSE, type = 7)),
+    ymax = unname(stats::quantile(x, 0.75, names = FALSE, type = 7))
   )
 }
 
@@ -1402,14 +1425,18 @@ interaction_structural_line_df <- function(x, z01, y,
 
 #' Fitted simple-slope line endpoints at dodged binary-X positions
 #'
-#' Prefer [interaction_structural_line_df()] when structural βs are available.
-#' This per-group `lm`/`glm` fallback is kept for plots without a path model.
+#' For continuous DVs, endpoints are cell means (lm) or cell medians
+#' (`location = "median"`). Medians track the dense point cloud on skewed
+#' beta / unit01* plots where a few high outliers pull the mean off the swarm.
+#'
 #' @keywords internal
 interaction_binary_x_fit_line_df <- function(plot_df,
                                              y_binary = FALSE,
                                              rel_kind = "linear",
                                              group_levels = NULL,
-                                             dodge_width = interaction_cat_dodge_width()) {
+                                             dodge_width = interaction_cat_dodge_width(),
+                                             location = c("mean", "median")) {
+  location <- match.arg(location)
   if (is.null(plot_df) || !nrow(plot_df)) return(NULL)
   if (is.null(group_levels) || !length(group_levels)) {
     group_levels <- if (is.factor(plot_df$z)) {
@@ -1431,23 +1458,33 @@ interaction_binary_x_fit_line_df <- function(plot_df,
     sub <- plot_df[as.character(plot_df$z) == g, , drop = FALSE]
     sub <- sub[is.finite(sub$x) & is.finite(sub$y), , drop = FALSE]
     if (nrow(sub) < 2L) next
-    fit <- if (isTRUE(y_binary)) {
-      tryCatch(
+    pred <- NULL
+    if (isTRUE(y_binary)) {
+      fit <- tryCatch(
         stats::glm(y ~ x, data = sub, family = stats::binomial()),
         error = function(e) NULL
       )
-    } else {
-      tryCatch(stats::lm(y ~ x, data = sub), error = function(e) NULL)
-    }
-    if (is.null(fit)) next
-    nd <- data.frame(x = xs)
-    pred <- tryCatch({
-      if (isTRUE(y_binary)) {
-        as.numeric(stats::predict(fit, newdata = nd, type = "response"))
-      } else {
-        as.numeric(stats::predict(fit, newdata = nd))
+      if (!is.null(fit)) {
+        pred <- tryCatch(
+          as.numeric(stats::predict(fit, newdata = data.frame(x = xs), type = "response")),
+          error = function(e) NULL
+        )
       }
-    }, error = function(e) NULL)
+    } else if (identical(location, "median")) {
+      # Connect cell medians — matches the visible swarm on floor-piled beta
+      pred <- c(
+        stats::median(sub$y[sub$x <= 0.5]),
+        stats::median(sub$y[sub$x > 0.5])
+      )
+    } else {
+      fit <- tryCatch(stats::lm(y ~ x, data = sub), error = function(e) NULL)
+      if (!is.null(fit)) {
+        pred <- tryCatch(
+          as.numeric(stats::predict(fit, newdata = data.frame(x = xs))),
+          error = function(e) NULL
+        )
+      }
+    }
     if (is.null(pred) || length(pred) != 2L || any(!is.finite(pred))) next
     off <- unname(offs[[g]])
     if (length(off) != 1L || !is.finite(off)) off <- 0
@@ -1713,12 +1750,12 @@ interaction_correction_arrow_df <- function(x, z01, y,
     delta <- beta_ix * prod
     if (!is.finite(delta) || abs(delta) < 1e-9) return(NULL)
     # Start the ghost on the active moderator cell at x=0 (Guidée|Faible),
-    # not on Libre|Faible + β_z. Reconstructing from the reference cell floats
-    # the blue lines when β_z is applied on the wrong link / scale.
+    # not on Libre|Faible + β_z. Use the cell median so the start sits in the
+    # dense swarm (means float above floor-piled beta outcomes).
     if (sum(act0) >= 1L) {
-      y0 <- mean(y[act0])
+      y0 <- stats::median(y[act0])
     } else if (sum(ref0) >= 1L && is.finite(beta_z)) {
-      y_ref <- mean(y[ref0])
+      y_ref <- stats::median(y[ref0])
       if (!is.finite(y_ref)) return(NULL)
       y0 <- interaction_arrow_from_eta(
         interaction_arrow_to_eta(y_ref, link) + beta_z * z_star,
@@ -1728,7 +1765,7 @@ interaction_correction_arrow_df <- function(x, z01, y,
       return(NULL)
     }
     if (!is.finite(y0)) return(NULL)
-    y_ref <- if (sum(ref0) >= 1L) mean(y[ref0]) else y0
+    y_ref <- if (sum(ref0) >= 1L) stats::median(y[ref0]) else y0
     eta0 <- interaction_arrow_to_eta(y0, link)
     eta_mains <- eta0 + beta_x * x_star
     eta_full <- eta_mains + delta
@@ -1753,9 +1790,9 @@ interaction_correction_arrow_df <- function(x, z01, y,
     if (!is.finite(band) || band < .Machine$double.eps) band <- 1
     act_at_x0 <- act & abs(x - x0) <= band
     if (sum(act_at_x0) >= 1L) {
-      y0 <- mean(y[act_at_x0])
+      y0 <- stats::median(y[act_at_x0])
     } else {
-      y_ref <- mean(y[ref])
+      y_ref <- stats::median(y[ref])
       if (!is.finite(y_ref)) return(NULL)
       y0 <- interaction_arrow_from_eta(
         interaction_arrow_to_eta(y_ref, link) +
@@ -1764,7 +1801,7 @@ interaction_correction_arrow_df <- function(x, z01, y,
       )
     }
     if (!is.finite(y0)) return(NULL)
-    y_ref <- mean(y[ref])
+    y_ref <- stats::median(y[ref])
     eta0 <- interaction_arrow_to_eta(y0, link)
     eta_mains <- eta0 + beta_x * (x_star - x0)
     eta_full <- eta_mains + delta
@@ -1963,12 +2000,20 @@ interaction_binary_x_overlay_lines <- function(state, ix_id, to_id, to_level,
       " fit=", paste(class(fit)[1:min(2L, length(class(fit)))], collapse = "/")
     )
   }
-  # Always track plotted points first (beta / binomial / gaussian)
+  # Track plotted points: cell medians on unit01*/beta (floor-piled swarms),
+  # otherwise cell means / lm / glm.
+  loc <- if (edge_plot_is_unit01_response(state, to_id, y_family, y_binary) ||
+               identical(link, "logit")) {
+    "median"
+  } else {
+    "mean"
+  }
   df <- interaction_binary_x_fit_line_df(
     plot_df,
     y_binary = isTRUE(y_binary),
     rel_kind = rel_kind,
-    group_levels = group_levels
+    group_levels = group_levels,
+    location = loc
   )
   if (!is.null(df) && nrow(df)) return(df)
 
@@ -2436,7 +2481,16 @@ edge_interaction_plot <- function(state, data, ix_id, to_id, est, est_std, etype
       ggplot2::aes(x = .data$x, y = .data$y, color = .data$z, fill = .data$z, group = .data$z)
     )
     if (isTRUE(x_is_binary)) {
-      for (ly in interaction_categorical_x_layers(y_binary = identical(y_kind, "binary"))) {
+      cat_sum <- if (edge_plot_is_unit01_response(
+        state, to_id, y_family, identical(y_kind, "binary")
+      )) {
+        "median"
+      } else {
+        "mean"
+      }
+      for (ly in interaction_categorical_x_layers(
+        y_binary = identical(y_kind, "binary"), summary = cat_sum
+      )) {
         p <- p + ly
       }
     } else {
@@ -2579,7 +2633,16 @@ edge_interaction_plot <- function(state, data, ix_id, to_id, est, est_std, etype
 
   p <- ggplot2::ggplot(plot_df, ggplot2::aes(x = .data$x, y = .data$y, color = .data$z, group = .data$z))
   if (isTRUE(x_is_binary)) {
-    for (ly in interaction_categorical_x_layers(y_binary = identical(y_kind, "binary"))) {
+    cat_sum <- if (edge_plot_is_unit01_response(
+      state, to_id, y_family, identical(y_kind, "binary")
+    )) {
+      "median"
+    } else {
+      "mean"
+    }
+    for (ly in interaction_categorical_x_layers(
+      y_binary = identical(y_kind, "binary"), summary = cat_sum
+    )) {
       p <- p + ly
     }
   } else {

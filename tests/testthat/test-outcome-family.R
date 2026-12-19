@@ -370,7 +370,7 @@ test_that("beta interaction overlay lines track response-scale points", {
     active_group = "Guidée", group_levels = c("Libre", "Guidée")
   )
   expect_false(is.null(ad))
-  y0_guidee <- mean(y01[x < 0.5 & z01 > 0.5])
+  y0_guidee <- stats::median(y01[x < 0.5 & z01 > 0.5])
   expect_equal(ad$y0, y0_guidee)
   expect_true(all(c(ad$y0, ad$y, ad$yend) < 0.05))
   expect_true(all(c(ad$y0, ad$y, ad$yend) > 0))
@@ -398,12 +398,12 @@ test_that("beta interaction: point cloud vs correction-arrow geometry", {
   y <- 0.004 + 0.001 * z01 + 0.0005 * x + rnorm(n, 0, 0.0004)
   y <- pmin(pmax(y, 1e-4), 1 - 1e-4)
 
-  cell_mean <- function(xx, zz) mean(y[x == xx & z01 == zz])
+  cell_med <- function(xx, zz) stats::median(y[x == xx & z01 == zz])
   pts <- list(
-    ref_Libre_Faible = cell_mean(0, 0),
-    Libre_Fort = cell_mean(1, 0),
-    Guidee_Faible = cell_mean(0, 1),
-    Guidee_Fort = cell_mean(1, 1)
+    ref_Libre_Faible = cell_med(0, 0),
+    Libre_Fort = cell_med(1, 0),
+    Guidee_Faible = cell_med(0, 1),
+    Guidee_Fort = cell_med(1, 1)
   )
   point_lo <- min(y)
   point_hi <- max(y)
@@ -563,4 +563,107 @@ test_that("beta interaction overlays use logit link, not identity", {
   )
   expect_true(any(bad$y > 0.3))
   expect_true(all(good$y < 0.01))
+})
+
+test_that("ggplot layers: beta interaction lines sit on the point-cloud medians", {
+  # End-to-end: build the real plot and compare layer y to cell medians.
+  # Regression for "lines miss the swarm" (means pulled up by outliers / identity β).
+  skip_if_not_installed("glmmTMB")
+  skip_if_not_installed("ggplot2")
+
+  set.seed(7)
+  n <- 400L
+  FA <- factor(rep(c("Faible", "Fort"), each = n / 2L), levels = c("Faible", "Fort"))
+  Cond <- factor(rep(rep(c("Libre", "Guidée"), each = n / 4L), 2L),
+                 levels = c("Libre", "Guidée"))
+  # Floor pile + rare high outliers (Zeineb crushed-sim shape)
+  y01 <- rep(6e-4, n)
+  hi <- sample.int(n, size = 20L)
+  y01[hi] <- runif(20L, 0.4, 0.65)
+  y_raw <- y01 * 100
+  dat <- data.frame(
+    ForceArgument = FA,
+    Condition = Cond,
+    Revision = y_raw,
+    id = factor(rep(seq_len(n / 2L), each = 2L)),
+    stringsAsFactors = FALSE
+  )
+
+  st <- StructuralModelTester:::empty_model_state()
+  st <- StructuralModelTester:::add_node(st, "ForceArgument", kind = "observed")
+  st <- StructuralModelTester:::add_node(st, "Condition", kind = "observed")
+  st <- StructuralModelTester:::add_node(st, "Revision", kind = "observed")
+  st <- StructuralModelTester:::set_node_outcome_family(st, "Revision", "beta")
+  st <- StructuralModelTester:::set_node_dv_transform(
+    st, "Revision", "unit01_open", min = 0, max = 100
+  )
+  st <- StructuralModelTester:::add_interaction_node(st)
+  ix <- st$nodes$id[st$nodes$node_kind == "interaction"][[1]]
+  # Wire × factors (to_port triggers definitional rewrite)
+  st <- StructuralModelTester:::add_edge(
+    st, "ForceArgument", ix, type = "confirmatory", to_port = "a"
+  )
+  st <- StructuralModelTester:::add_edge(
+    st, "Condition", ix, type = "confirmatory", to_port = "b"
+  )
+  st <- StructuralModelTester:::add_edge(st, "Condition", "Revision", type = "confirmatory")
+  st$edges$estimate[st$edges$from == "Condition" & st$edges$to == "Revision"] <- 0.33
+  st <- StructuralModelTester:::add_edge(st, "ForceArgument", "Revision", type = "confirmatory")
+  st$edges$estimate[st$edges$from == "ForceArgument" & st$edges$to == "Revision"] <- 0
+  st <- StructuralModelTester:::add_edge(st, ix, "Revision", type = "confirmatory")
+  st$edges$estimate[st$edges$from == ix & st$edges$to == "Revision"] <- 0.12
+  eix <- st$edges$id[st$edges$from == ix & st$edges$to == "Revision"][[1]]
+
+  p <- StructuralModelTester:::edge_relationship_plot(
+    state = st, data = dat, edge_id = eix,
+    show_fit = TRUE, simulated = TRUE, fit = NULL
+  )
+  expect_true(inherits(p, "ggplot"))
+  gb <- ggplot2::ggplot_build(p)
+
+  # Raw jitter points = largest layer
+  ns <- vapply(gb$data, nrow, integer(1))
+  pts <- gb$data[[which.max(ns)]]
+  expect_gt(nrow(pts), 100L)
+  pts$xbin <- ifelse(pts$x < 0.5, 0L, 1L)
+
+  # Overlay simple-slope endpoints (4 rows, no yend)
+  line_i <- which(vapply(gb$data, function(d) {
+    nrow(d) == 4L && "y" %in% names(d) && !("yend" %in% names(d)) &&
+      !("ymin" %in% names(d))
+  }, logical(1)))
+  expect_true(length(line_i) >= 1L)
+  lines <- gb$data[[line_i[[1]]]]
+
+  # Every line endpoint must sit on that colour×xbin cell median (the swarm)
+  for (i in seq_len(nrow(lines))) {
+    col <- lines$colour[[i]]
+    xb <- if (lines$x[[i]] < 0.5) 0L else 1L
+    cell <- pts$y[pts$colour == col & pts$xbin == xb]
+    expect_gt(length(cell), 10L)
+    med <- stats::median(cell)
+    expect_lt(
+      abs(lines$y[[i]] - med), 0.01,
+      label = sprintf(
+        "line y=%.4f vs cell median=%.4f (colour=%s xbin=%d)",
+        lines$y[[i]], med, col, xb
+      )
+    )
+  }
+
+  # Correction segments must not float to identity-scale β_z≈0.33
+  seg_ys <- unlist(lapply(gb$data, function(d) {
+    if (!("yend" %in% names(d))) return(NULL)
+    c(d$y, d$yend)
+  }), use.names = FALSE)
+  expect_true(length(seg_ys) > 0L)
+  swarm_med <- stats::median(pts$y)
+  expect_lt(swarm_med, 0.01)
+  expect_true(
+    all(seg_ys < swarm_med + 0.05),
+    info = sprintf(
+      "segment ys=[%s] float above swarm median=%.4f",
+      paste(round(seg_ys, 4), collapse = ","), swarm_med
+    )
+  )
 })
