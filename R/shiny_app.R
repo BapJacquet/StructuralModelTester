@@ -3914,6 +3914,10 @@ smt_server <- function(input, output, session) {
       )
     }
 
+    y_fam <- tryCatch(
+      resolve_outcome_family(st, analysis_rv(), nid),
+      error = function(e) node_outcome_family(st, nid)
+    )
     cont_params <- if (identical(kind, "binary")) {
       shiny::div(
         class = "smt-sim-fields",
@@ -3939,6 +3943,31 @@ smt_server <- function(input, output, session) {
         shiny::span(
           class = "smt-muted",
           "Categorical outcomes: not simulated yet."
+        )
+      )
+    } else if (identical(y_fam, "beta")) {
+      shiny::div(
+        class = "smt-sim-fields",
+        title = paste(
+          "Intercept is logit(μ) at reference / centered 0 predictors.",
+          "Simulate draws Y ~ Beta(μφ, (1−μ)φ). Outcome SD is the target sd on the",
+          "observed scale and is mapped to precision φ (at μ = 0.5).",
+          "Min/Max clamp is unused — unit01* transform bounds set the storage scale."
+        ),
+        shiny::numericInput(
+          "sim_dv_intercept",
+          "Intercept (logit)",
+          value = if (is.finite(sp$intercept)) sp$intercept else 0,
+          step = 0.1,
+          width = "100%"
+        ),
+        shiny::numericInput(
+          "sim_outcome_sd",
+          "Outcome SD",
+          value = sp$outcome_sd,
+          min = 0.01,
+          step = 0.1,
+          width = "100%"
         )
       )
     } else {

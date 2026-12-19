@@ -311,6 +311,89 @@ sim_backsolve_noise_sd <- function(eta, outcome_sd, floor = 0.01) {
   )
 }
 
+#' Beta precision φ from a target outcome SD on the observed scale
+#'
+#' Uses the Beta variance at μ = 0.5: `sd² = 0.25 / (φ + 1)`.
+#' `unit_range` is `(max − min)` when the DV is stored on a raw scale and
+#' fitted after `unit01` / `unit01_open`; otherwise 1 (already on (0, 1)).
+#' Impossible / huge SDs fall back to φ = 10 (mild concentration).
+#'
+#' @keywords internal
+sim_beta_precision <- function(outcome_sd, unit_range = 1) {
+  outcome_sd <- as.numeric(outcome_sd)[[1]]
+  unit_range <- as.numeric(unit_range)[[1]]
+  if (!is.finite(unit_range) || unit_range <= 0) unit_range <- 1
+  sd_u <- if (is.finite(outcome_sd) && outcome_sd > 0) {
+    outcome_sd / unit_range
+  } else {
+    NA_real_
+  }
+  phi <- if (is.finite(sd_u) && sd_u > 0) {
+    0.25 / (sd_u * sd_u) - 1
+  } else {
+    NA_real_
+  }
+  if (!is.finite(phi) || phi < 2) phi <- 10
+  if (phi > 1e6) phi <- 1e6
+  as.numeric(phi)
+}
+
+#' Observed-scale bounds for beta simulation (unit01* transform or sim clamp)
+#'
+#' @return list(min, max, unit_range) with unit_range = 1 when draws stay in (0, 1)
+#' @keywords internal
+sim_beta_observed_bounds <- function(state, node_id, sp = NULL) {
+  tr <- node_dv_transform(state, node_id)
+  b <- node_dv_transform_bounds(state, node_id)
+  lo <- suppressWarnings(as.numeric(b$min)[[1]])
+  hi <- suppressWarnings(as.numeric(b$max)[[1]])
+  if ((!is.finite(lo) || !is.finite(hi) || hi <= lo) && !is.null(sp)) {
+    lo <- suppressWarnings(as.numeric(sp$min)[[1]])
+    hi <- suppressWarnings(as.numeric(sp$max)[[1]])
+  }
+  if (tr %in% c("unit01", "unit01_open") &&
+        is.finite(lo) && is.finite(hi) && hi > lo) {
+    return(list(min = lo, max = hi, unit_range = hi - lo))
+  }
+  list(min = NA_real_, max = NA_real_, unit_range = 1)
+}
+
+#' Map a (0, 1) beta draw onto the DV's observed / storage scale
+#' @keywords internal
+sim_beta_to_observed <- function(y01, bounds) {
+  y01 <- as.numeric(y01)
+  lo <- suppressWarnings(as.numeric(bounds$min)[[1]])
+  hi <- suppressWarnings(as.numeric(bounds$max)[[1]])
+  if (is.finite(lo) && is.finite(hi) && hi > lo) {
+    return(lo + y01 * (hi - lo))
+  }
+  y01
+}
+
+#' Draw a beta DV from linear predictor η (logit mean)
+#'
+#' @return list(y, mu, phi, bounds)
+#' @keywords internal
+sim_draw_beta_outcome <- function(eta, outcome_sd, bounds) {
+  mu <- stats::plogis(as.numeric(eta))
+  mu[!is.finite(mu)] <- 0.5
+  mu <- pmax(1e-6, pmin(1 - 1e-6, mu))
+  phi <- sim_beta_precision(outcome_sd, unit_range = bounds$unit_range %||% 1)
+  shape1 <- mu * phi
+  shape2 <- (1 - mu) * phi
+  # Guard tiny shapes from extreme μ
+  shape1 <- pmax(shape1, 1e-6)
+  shape2 <- pmax(shape2, 1e-6)
+  y01 <- stats::rbeta(length(mu), shape1 = shape1, shape2 = shape2)
+  y01 <- pmax(1e-6, pmin(1 - 1e-6, y01))
+  list(
+    y = sim_beta_to_observed(y01, bounds),
+    mu = mu,
+    phi = phi,
+    bounds = bounds
+  )
+}
+
 #' Generate observed indicators from simulated latent scores
 #'
 #' For each measurement edge `latent → indicator`:
@@ -389,8 +472,11 @@ sim_generate_measurement_indicators <- function(state, dat) {
 #' Structural DVs (topo order): `sim_intercept` + edge prior means × predictors —
 #' unstandardized continuous mains (`b` on mean-centered X), treatment-coded
 #' factor mains, and interaction products coded like the fit (binary 0/1,
-#' continuous centered) — then Gaussian noise backsolved so continuous DVs
-#' hit target outcome SD (`sim_outcome_sd`), then clamped to `sim_min` / `sim_max`.
+#' continuous centered). Continuous Gaussian DVs then get noise backsolved to
+#' hit target outcome SD (`sim_outcome_sd`) and optional `sim_min` / `sim_max`
+#' clamps. Binary DVs use a Bernoulli draw on `plogis(η)`. Beta DVs use
+#' `Y ~ Beta(μφ, (1−μ)φ)` with `μ = plogis(η)` and φ from outcome SD (at μ = 0.5);
+#' with `unit01` / `unit01_open` bounds, draws are stored on the raw scale.
 #' Measurement indicators (targets of `measurement` edges) are then drawn as
 #' `y = λ · η + ε` from simulated latent scores (`λ` = Expected effect on the
 #' measurement link; unset/0 defaults to 1). They are not independent exogs.
@@ -414,6 +500,8 @@ simulate_path_data <- function(state, n = 500L, seed = 1L) {
   state <- ensure_edge_to_port(state)
   state <- ensure_node_sim_columns(state)
   state <- ensure_node_factor_coding_columns(state)
+  state <- ensure_node_outcome_family_columns(state)
+  state <- ensure_node_transform_columns(state)
   state <- ensure_edge_priors(state)
 
   set.seed(seed)
@@ -646,6 +734,23 @@ simulate_path_data <- function(state, n = 500L, seed = 1L) {
         "binary (logistic) or continuous, or use Prepare / real data.",
         call. = FALSE
       )
+    } else if (identical(resolve_outcome_family(state, NULL, dv), "beta")) {
+      # Beta DV: η is logit(μ); draw Y ~ Beta(μφ, (1−μ)φ). No Gaussian residual.
+      # When unit01* bounds exist, store on the raw scale so Run's transform
+      # recovers (0, 1) the same way as mapped data.
+      bounds <- sim_beta_observed_bounds(state, dv, sp = sp_dv)
+      draw <- sim_draw_beta_outcome(eta, sp_dv$outcome_sd, bounds)
+      dat[[dv_nm]] <- draw$y
+      if (exists("smt_debug", mode = "function")) {
+        smt_debug(
+          "sim DV beta/logit | dv=", dv_nm,
+          " mean_mu=", round(mean(draw$mu), 4),
+          " phi=", round(draw$phi, 4),
+          " mean_y=", round(mean(draw$y), 4),
+          " sd_y=", round(stats::sd(draw$y), 4),
+          " unit_range=", round(bounds$unit_range, 4)
+        )
+      }
     } else {
       # sim_outcome_sd = target outcome SD; backsolve residual noise from Var(η)
       noise <- sim_backsolve_noise_sd(eta, sp_dv$outcome_sd)

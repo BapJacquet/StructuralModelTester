@@ -246,3 +246,64 @@ test_that("beta and clm link plots use response / category scale", {
   yr <- gb$layout$panel_params[[1]]$y.range
   expect_true(yr[[1]] > 0 && yr[[2]] < 5)
 })
+
+test_that("simulate_path_data draws beta DVs on (0,1), not Gaussian", {
+  st <- StructuralModelTester:::empty_model_state()
+  st <- StructuralModelTester:::add_node(st, "X", kind = "observed")
+  st <- StructuralModelTester:::add_node(st, "Y", kind = "observed")
+  xid <- st$nodes$id[[1]]
+  yid <- st$nodes$id[[2]]
+  st <- StructuralModelTester:::set_node_sim_var_kind(st, xid, "continuous")
+  st <- StructuralModelTester:::set_node_sim_exogenous(st, xid, mean = 0, sd = 1)
+  st <- StructuralModelTester:::set_node_sim_var_kind(st, yid, "continuous")
+  st <- StructuralModelTester:::set_node_outcome_family(st, yid, "beta")
+  st <- StructuralModelTester:::set_node_sim_intercept(st, yid, intercept = 0)
+  st <- StructuralModelTester:::set_node_sim_outcome_sd(st, yid, outcome_sd = 0.15)
+  st <- StructuralModelTester:::add_edge(st, xid, yid, type = "confirmatory")
+  st <- StructuralModelTester:::set_edge_prior(
+    st, st$edges$id[[1]], mean = 0.8, sd = 0.5, scale = "raw"
+  )
+
+  dat <- StructuralModelTester:::simulate_path_data(st, n = 400L, seed = 11L)
+  y <- dat[[StructuralModelTester:::node_sim_column(st, yid)]]
+  expect_true(all(is.finite(y)))
+  expect_true(all(y > 0 & y < 1))
+  # Gaussian DGP with intercept 0 would center near 0 and often go negative
+  expect_gt(mean(y), 0.2)
+  expect_lt(mean(y), 0.8)
+  expect_lt(sd(y), 0.35)
+})
+
+test_that("beta sim with unit01_open stores on raw scale and fits", {
+  skip_if_not_installed("glmmTMB")
+  st <- StructuralModelTester:::empty_model_state()
+  st <- StructuralModelTester:::add_node(st, "X", kind = "observed")
+  st <- StructuralModelTester:::add_node(st, "Y", kind = "observed")
+  xid <- st$nodes$id[[1]]
+  yid <- st$nodes$id[[2]]
+  st <- StructuralModelTester:::set_node_sim_var_kind(st, xid, "continuous")
+  st <- StructuralModelTester:::set_node_sim_exogenous(st, xid, mean = 0, sd = 1)
+  st <- StructuralModelTester:::set_node_sim_var_kind(st, yid, "continuous")
+  st <- StructuralModelTester:::set_node_outcome_family(st, yid, "beta")
+  st <- StructuralModelTester:::set_node_dv_transform(
+    st, yid, "unit01_open", min = 0, max = 100
+  )
+  st <- StructuralModelTester:::set_node_sim_intercept(st, yid, intercept = 0)
+  st <- StructuralModelTester:::set_node_sim_outcome_sd(st, yid, outcome_sd = 10)
+  st <- StructuralModelTester:::add_edge(st, xid, yid, type = "confirmatory")
+  st <- StructuralModelTester:::set_edge_prior(
+    st, st$edges$id[[1]], mean = 0.6, sd = 0.5, scale = "raw"
+  )
+
+  dat <- StructuralModelTester:::simulate_path_data(st, n = 120L, seed = 7L)
+  y_nm <- StructuralModelTester:::node_sim_column(st, yid)
+  y <- dat[[y_nm]]
+  expect_true(all(y > 0 & y < 100))
+  expect_gt(mean(y), 20)
+  expect_lt(mean(y), 80)
+
+  st_fit <- StructuralModelTester:::bind_sim_columns_to_state(st, dat)
+  res <- StructuralModelTester:::fit_pvalue_model(st_fit, dat, mark_nonsig = FALSE)
+  expect_true(inherits(res$fit[[yid]], "glmmTMB"))
+  expect_match(res$syntax, "glmmTMB\\(beta\\)")
+})

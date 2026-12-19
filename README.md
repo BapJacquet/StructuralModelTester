@@ -140,7 +140,7 @@ Each node is one canvas object. Important fields:
 | `factor_base`, `factor_levels`, `factor_ordered` | Reference coding; `factor_levels` is newline-separated |
 | `sim_var_kind` | Declared type for unmapped sim: `continuous`, `categorical`, `binary` |
 | `sim_mean`, `sim_sd`, `sim_min`, `sim_max` | Exogenous continuous generative settings |
-| `sim_intercept`, `sim_outcome_sd` | Intercept; continuous DV outcome SD (Simulate backsolves noise; β fallback) |
+| `sim_intercept`, `sim_outcome_sd` | Intercept; continuous DV outcome SD (Gaussian: backsolve noise; beta: maps to precision φ; also β fallback) |
 | `sim_design_mode` | `inter` / `intra` for factors |
 | `sim_alloc_mode` | `probability` / `exact` |
 | `sim_level_props`, `sim_level_counts` | Encoded level allocation strings |
