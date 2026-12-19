@@ -116,7 +116,8 @@ lavaan_var_name <- function(state, node_id) {
   idx <- match(node_id, state$nodes$id)
   if (is.na(idx)) stop("Unknown node: ", node_id, call. = FALSE)
   if (is_interaction_node(state, node_id)) {
-    return(sanitize_id(state$nodes$id[idx]))
+    # Preserve A:B ids used as estimate rhs keys (not formula regressors)
+    return(sanitize_id(state$nodes$id[idx], allow_colon = TRUE))
   }
   col <- state$nodes$observed_column[idx]
   if (!is.na(col) && nzchar(col)) return(col)

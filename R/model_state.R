@@ -74,20 +74,76 @@ empty_model_state <- function() {
   )
 }
 
-sanitize_id <- function(x) {
-  x <- gsub("[^A-Za-z0-9_]", "_", x)
+sanitize_id <- function(x, allow_colon = FALSE) {
+  x <- as.character(x %||% "")
+  if (isTRUE(allow_colon)) {
+    x <- gsub("[^A-Za-z0-9_:]", "_", x)
+  } else {
+    x <- gsub("[^A-Za-z0-9_]", "_", x)
+  }
   if (!nzchar(x)) x <- "var"
   if (grepl("^[0-9]", x)) x <- paste0("v_", x)
   x
 }
 
-unique_node_id <- function(state, base) {
-  id <- sanitize_id(base)
-  existing <- state$nodes$id
+unique_node_id <- function(state, base, allow_colon = FALSE, exclude_id = NULL) {
+  id <- sanitize_id(base, allow_colon = allow_colon)
+  existing <- as.character(state$nodes$id)
+  if (!is.null(exclude_id) && nzchar(as.character(exclude_id))) {
+    existing <- setdiff(existing, as.character(exclude_id))
+  }
   if (!id %in% existing) return(id)
   i <- 1L
   while (paste0(id, "_", i) %in% existing) i <- i + 1L
   paste0(id, "_", i)
+}
+
+#' Stable interaction node id base (`A:B`, alphabetized; no levels)
+#' @keywords internal
+interaction_node_id_base <- function(factor_a, factor_b) {
+  a <- as.character(factor_a %||% "")
+  b <- as.character(factor_b %||% "")
+  if (!nzchar(a) || !nzchar(b)) return(NA_character_)
+  paste(sort(c(a, b)), collapse = ":")
+}
+
+#' True for temporary / pre-A:B interaction ids (`ix`, `ix_1`, …)
+#' @keywords internal
+is_legacy_interaction_id <- function(id) {
+  id <- as.character(id %||% "")
+  identical(id, "ix") || grepl("^ix_[0-9]+$", id)
+}
+
+#' Rename a node id and rewrite edge endpoints
+#' @keywords internal
+rename_node_id <- function(state, old_id, new_id) {
+  old_id <- as.character(old_id %||% "")
+  new_id <- as.character(new_id %||% "")
+  if (!nzchar(old_id) || !nzchar(new_id) || identical(old_id, new_id)) {
+    return(state)
+  }
+  idx <- match(old_id, state$nodes$id)
+  if (is.na(idx)) return(state)
+  if (new_id %in% state$nodes$id) {
+    stop("Cannot rename node '", old_id, "' to existing id '", new_id, "'.", call. = FALSE)
+  }
+  state$nodes$id[idx] <- new_id
+  if (nrow(state$edges)) {
+    hit_from <- state$edges$from == old_id
+    hit_to <- state$edges$to == old_id
+    if (any(hit_from)) state$edges$from[hit_from] <- new_id
+    if (any(hit_to)) state$edges$to[hit_to] <- new_id
+  }
+  # Interaction factor caches may point at renamed predictors (rare) or self
+  if ("factor_a" %in% names(state$nodes)) {
+    hit_a <- !is.na(state$nodes$factor_a) & state$nodes$factor_a == old_id
+    if (any(hit_a)) state$nodes$factor_a[hit_a] <- new_id
+  }
+  if ("factor_b" %in% names(state$nodes)) {
+    hit_b <- !is.na(state$nodes$factor_b) & state$nodes$factor_b == old_id
+    if (any(hit_b)) state$nodes$factor_b[hit_b] <- new_id
+  }
+  state
 }
 
 #' Ensure interaction-related node columns exist
@@ -159,7 +215,7 @@ interaction_factor_label <- function(state, node_id, level = NA_character_) {
   if (!is.na(level) && nzchar(level)) sprintf("%s[%s]", nm, level) else nm
 }
 
-#' Display label for an interaction node (A×B, with optional split levels)
+#' Display label for an interaction node (A:B, with optional split levels)
 #' @keywords internal
 interaction_label <- function(state, factor_a = NA_character_, factor_b = NA_character_,
                               level_a = NA_character_, level_b = NA_character_) {
@@ -168,12 +224,12 @@ interaction_label <- function(state, factor_a = NA_character_, factor_b = NA_cha
   if (a_ok && b_ok) {
     return(paste0(
       interaction_factor_label(state, factor_a, level_a),
-      "\u00D7",
+      ":",
       interaction_factor_label(state, factor_b, level_b)
     ))
   }
-  if (a_ok) return(paste0(interaction_factor_label(state, factor_a, level_a), "\u00D7?"))
-  if (b_ok) return(paste0("?\u00D7", interaction_factor_label(state, factor_b, level_b)))
+  if (a_ok) return(paste0(interaction_factor_label(state, factor_a, level_a), ":?"))
+  if (b_ok) return(paste0("?:", interaction_factor_label(state, factor_b, level_b)))
   "\u00D7"
 }
 
@@ -558,18 +614,39 @@ interaction_factors <- function(state, ix_id) {
 }
 
 #' Refresh interaction node labels / cached factor ids from wiring
+#'
+#' When both ports are wired, renames legacy `ix` / mismatched ids to stable
+#' alphabetized `A:B` (R interaction style) and rewrites edge endpoints.
 #' @keywords internal
 refresh_interaction_nodes <- function(state) {
   state <- ensure_node_kind_columns(state)
   state <- ensure_edge_to_port(state)
   ix <- which(state$nodes$node_kind == "interaction")
-  for (i in ix) {
-    fac <- interaction_factors(state, state$nodes$id[i])
+  # Snapshot ids first: renames shift indices if we re-match by position only
+  ix_ids <- as.character(state$nodes$id[ix])
+  for (old_id in ix_ids) {
+    i <- match(old_id, state$nodes$id)
+    if (is.na(i)) next
+    fac <- interaction_factors(state, old_id)
     state$nodes$factor_a[i] <- fac$a
     state$nodes$factor_b[i] <- fac$b
     state$nodes$label[i] <- interaction_label(
       state, fac$a, fac$b, fac$level_a, fac$level_b
     )
+    a_ok <- !is.na(fac$a) && nzchar(fac$a)
+    b_ok <- !is.na(fac$b) && nzchar(fac$b)
+    if (!a_ok || !b_ok) next
+    want_base <- interaction_node_id_base(fac$a, fac$b)
+    if (is.na(want_base) || !nzchar(want_base)) next
+    cur <- as.character(state$nodes$id[i])
+    # Already the canonical base, or a uniqueness suffix of it
+    if (identical(cur, want_base) || startsWith(cur, paste0(want_base, "_"))) {
+      next
+    }
+    new_id <- unique_node_id(
+      state, want_base, allow_colon = TRUE, exclude_id = cur
+    )
+    state <- rename_node_id(state, cur, new_id)
   }
   state
 }

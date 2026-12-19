@@ -1129,7 +1129,7 @@ expand_interaction_terms <- function(state, dat, ix_id, local_dat) {
       # so term_names match coef rownames for estimate mapping.
       nm <- paste(sort(c(nm_a, nm_b)), collapse = ":")
       lv <- if (!is.na(sa$level) && !is.na(sb$level)) {
-        paste0(sa$level, "\u00D7", sb$level)
+        paste0(sa$level, ":", sb$level)
       } else if (!is.na(sa$level)) {
         as.character(sa$level)
       } else if (!is.na(sb$level)) {

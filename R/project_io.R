@@ -235,6 +235,8 @@ model_from_json <- function(json) {
   state <- ensure_node_kind_columns(state)
   state <- ensure_node_sim_columns(state)
   state <- ensure_edge_priors(state)
+  # Migrate legacy interaction ids (`ix`) → alphabetized A:B
+  state <- refresh_interaction_nodes(state)
   attr(state, "prepare") <- prepare_from_list(payload$prepare)
   state
 }

@@ -49,7 +49,7 @@ smt_examples_catalog <- function() {
     list(
       id = "interaction",
       title = "Interaction",
-      blurb = "Gender × Method on Score, with Age as a confirmatory covariate.",
+      blurb = "Gender:Method on Score, with Age as a confirmatory covariate.",
       tags = c("interaction", "binary factors"),
       data = "interaction_demo.csv",
       model = "interaction_demo_model.json"
@@ -77,6 +77,17 @@ smt_examples_catalog <- function() {
       tags = c("ordered", "quadratic", "polynomial"),
       data = "ordered_quad_demo.csv",
       model = "ordered_quad_demo_model.json"
+    ),
+    list(
+      id = "beta_zero_ix",
+      title = "Beta + floor pile interaction",
+      blurb = paste(
+        "Score on 0–100 with many exact zeros (unit01_open → beta / glmmTMB).",
+        "Within Dose (Low/High) × between Group (Control/Treat); key term Dose:Group."
+      ),
+      tags = c("beta", "unit01_open", "interaction", "lmer-style RM", "zero pile"),
+      data = "beta_zero_ix_demo.csv",
+      model = "beta_zero_ix_demo_model.json"
     )
   )
 }

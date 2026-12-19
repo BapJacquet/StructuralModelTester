@@ -587,13 +587,15 @@ test_that("interactions fit as formula A:B and emmeans type=response works", {
     st, "Revision", "unit01_open", min = 0, max = 100
   )
   st <- StructuralModelTester:::add_interaction_node(st)
-  ix <- st$nodes$id[st$nodes$node_kind == "interaction"][[1]]
+  ix <- smt_interaction_id(st)
   st <- StructuralModelTester:::add_edge(
     st, "ForceArgument", ix, type = "confirmatory", to_port = "a"
   )
   st <- StructuralModelTester:::add_edge(
     st, "Condition", ix, type = "confirmatory", to_port = "b"
   )
+  ix <- smt_interaction_id(st)
+  expect_identical(ix, "Condition:ForceArgument")
   st <- StructuralModelTester:::add_edge(st, "Condition", "Revision", type = "confirmatory")
   st <- StructuralModelTester:::add_edge(st, "ForceArgument", "Revision", type = "confirmatory")
   st <- StructuralModelTester:::add_edge(st, ix, "Revision", type = "confirmatory")
@@ -650,14 +652,15 @@ test_that("ggplot layers: beta interaction lines sit on the point-cloud medians"
     st, "Revision", "unit01_open", min = 0, max = 100
   )
   st <- StructuralModelTester:::add_interaction_node(st)
-  ix <- st$nodes$id[st$nodes$node_kind == "interaction"][[1]]
-  # Wire × factors (to_port triggers definitional rewrite)
+  ix <- smt_interaction_id(st)
+  # Wire × factors (to_port triggers definitional rewrite → A:B id)
   st <- StructuralModelTester:::add_edge(
     st, "ForceArgument", ix, type = "confirmatory", to_port = "a"
   )
   st <- StructuralModelTester:::add_edge(
     st, "Condition", ix, type = "confirmatory", to_port = "b"
   )
+  ix <- smt_interaction_id(st)
   st <- StructuralModelTester:::add_edge(st, "Condition", "Revision", type = "confirmatory")
   st$edges$estimate[st$edges$from == "Condition" & st$edges$to == "Revision"] <- 0.33
   st <- StructuralModelTester:::add_edge(st, "ForceArgument", "Revision", type = "confirmatory")

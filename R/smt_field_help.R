@@ -763,7 +763,7 @@ path_coefficients_column_help_catalog <- function() {
         "Blank: continuous predictor (single slope).",
         "A category label: the level coded 1 in the treatment contrast (vs the reference base).",
         "For binary predictors this is the non-base level (e.g. Female when Male is base).",
-        "A×B: product of the two sides’ coded-1 levels for an interaction term.",
+        "A:B: R-style interaction of the two sides’ coded-1 levels.",
         "omnibus: joint test that all levels of a categorical predictor are zero.",
         "via M: indirect effect a×b through mediator M (Sobel SE/p classically; posterior of a×b under Bayesian Run).",
         "total: direct + all via-mediator products for that Path."

@@ -287,9 +287,10 @@ test_that("binary path Levels name the level coded as 1", {
   est <- res$estimates
   g <- est[est$rhs == "Gender" & est$op == "~", , drop = FALSE]
   m <- est[est$rhs == "Method" & est$op == "~", , drop = FALSE]
-  ix <- est[est$rhs == "ix" & est$op == "~", , drop = FALSE]
+  ix <- est[est$rhs == "Gender:Method" & est$op == "~", , drop = FALSE]
   expect_equal(as.character(g$level), "Female")
   expect_equal(as.character(m$level), "I")
+  expect_true(nrow(ix) >= 1L)
   expect_match(as.character(ix$level[[1]]), "Female", fixed = TRUE)
   expect_match(as.character(ix$level[[1]]), "I", fixed = TRUE)
 

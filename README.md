@@ -22,10 +22,10 @@ Works anywhere R runs (Linux, Windows, macOS). If no system browser is configure
 ### Path diagram with interactions
 
 <p align="center">
-  <img src="man/figures/readme-app-canvas.jpg" alt="Canvas with Age, Gender × Method → Score" width="520"/>
+  <img src="man/figures/readme-app-canvas.jpg" alt="Canvas with Age, Gender:Method → Score" width="520"/>
 </p>
 
-Build confirmatory mains and `Gender × Method` interactions on the canvas; dashed / solid styling reflects search, p-value, or Bayesian decisions after **Run** or **Simulate**.
+Build confirmatory mains and `Gender:Method` interactions on the canvas; dashed / solid styling reflects search, p-value, or Bayesian decisions after **Run** or **Simulate**.
 
 ### Conditional effects
 
@@ -118,7 +118,7 @@ Top-level keys:
 | Key | Type | Role |
 |-----|------|------|
 | `version` | integer | Schema version (`1`) |
-| `nodes` | array of objects | Variables / latents / × operators |
+| `nodes` | array of objects | Variables / latents / × operators (interaction ids are `A:B`) |
 | `edges` | array of objects | Structural, measurement, and × wiring links |
 | `next_node` | integer | Counter for new node ids |
 | `next_edge` | integer | Counter for new edge ids |

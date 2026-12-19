@@ -11,6 +11,7 @@
       "node_kind": "observed",
       "cat_mode": "split",
       "repeated_measures": false,
+      "rm_slopes": false,
       "dv_transform": "none",
       "factor_ordered": false,
       "sim_mean": 40,
@@ -19,7 +20,8 @@
       "sim_outcome_sd": 1,
       "sim_var_kind": "continuous",
       "sim_design_mode": "inter",
-      "sim_alloc_mode": "probability"
+      "sim_alloc_mode": "probability",
+      "outcome_family": "auto"
     },
     {
       "id": "Gender",
@@ -31,6 +33,7 @@
       "node_kind": "observed",
       "cat_mode": "split",
       "repeated_measures": false,
+      "rm_slopes": false,
       "dv_transform": "none",
       "factor_base": "Male",
       "factor_ordered": false,
@@ -41,7 +44,8 @@
       "sim_outcome_sd": 1,
       "sim_var_kind": "binary",
       "sim_design_mode": "inter",
-      "sim_alloc_mode": "probability"
+      "sim_alloc_mode": "probability",
+      "outcome_family": "auto"
     },
     {
       "id": "Method",
@@ -53,6 +57,7 @@
       "node_kind": "observed",
       "cat_mode": "split",
       "repeated_measures": false,
+      "rm_slopes": false,
       "dv_transform": "none",
       "factor_base": "T",
       "factor_ordered": false,
@@ -63,7 +68,8 @@
       "sim_outcome_sd": 1,
       "sim_var_kind": "binary",
       "sim_design_mode": "inter",
-      "sim_alloc_mode": "probability"
+      "sim_alloc_mode": "probability",
+      "outcome_family": "auto"
     },
     {
       "id": "Score",
@@ -75,6 +81,7 @@
       "node_kind": "observed",
       "cat_mode": "split",
       "repeated_measures": false,
+      "rm_slopes": false,
       "dv_transform": "none",
       "factor_ordered": false,
       "sim_mean": 0,
@@ -83,11 +90,12 @@
       "sim_outcome_sd": 8,
       "sim_var_kind": "continuous",
       "sim_design_mode": "inter",
-      "sim_alloc_mode": "probability"
+      "sim_alloc_mode": "probability",
+      "outcome_family": "auto"
     },
     {
-      "id": "ix",
-      "label": "Gender×Method",
+      "id": "Gender:Method",
+      "label": "Gender:Method",
       "shape": "operator",
       "x": 250,
       "y": 240,
@@ -96,6 +104,7 @@
       "factor_b": "Method",
       "cat_mode": "split",
       "repeated_measures": false,
+      "rm_slopes": false,
       "dv_transform": "none",
       "factor_ordered": false,
       "sim_mean": 0,
@@ -104,35 +113,46 @@
       "sim_outcome_sd": 1,
       "sim_var_kind": "continuous",
       "sim_design_mode": "inter",
-      "sim_alloc_mode": "probability"
+      "sim_alloc_mode": "probability",
+      "outcome_family": "auto"
     }
   ],
   "edges": [
     {
       "id": "e1",
       "from": "Gender",
-      "to": "ix",
+      "to": "Gender:Method",
       "type": "definitional",
       "to_port": "a",
       "rel_kind": "linear",
       "status": "pending",
       "label": "→×a",
       "prior_family": "normal",
+      "prior_scale": "raw",
       "prior_mean": 2,
-      "prior_sd": 1
+      "prior_sd": 1,
+      "prior_mean2": 0,
+      "prior_sd2": 1,
+      "prior_mean3": 0,
+      "prior_sd3": 1
     },
     {
       "id": "e2",
       "from": "Method",
-      "to": "ix",
+      "to": "Gender:Method",
       "type": "definitional",
       "to_port": "b",
       "rel_kind": "linear",
       "status": "pending",
       "label": "→×b",
       "prior_family": "normal",
+      "prior_scale": "raw",
       "prior_mean": -3,
-      "prior_sd": 1
+      "prior_sd": 1,
+      "prior_mean2": 0,
+      "prior_sd2": 1,
+      "prior_mean3": 0,
+      "prior_sd3": 1
     },
     {
       "id": "e3",
@@ -143,8 +163,13 @@
       "status": "pending",
       "label": "C",
       "prior_family": "normal",
+      "prior_scale": "raw",
       "prior_mean": 0.4,
-      "prior_sd": 0.2
+      "prior_sd": 0.2,
+      "prior_mean2": 0,
+      "prior_sd2": 1,
+      "prior_mean3": 0,
+      "prior_sd3": 1
     },
     {
       "id": "e4",
@@ -155,8 +180,13 @@
       "status": "pending",
       "label": "C",
       "prior_family": "normal",
+      "prior_scale": "raw",
       "prior_mean": 2,
-      "prior_sd": 1
+      "prior_sd": 1,
+      "prior_mean2": 0,
+      "prior_sd2": 1,
+      "prior_mean3": 0,
+      "prior_sd3": 1
     },
     {
       "id": "e5",
@@ -167,20 +197,30 @@
       "status": "pending",
       "label": "C",
       "prior_family": "normal",
+      "prior_scale": "raw",
       "prior_mean": -3,
-      "prior_sd": 1
+      "prior_sd": 1,
+      "prior_mean2": 0,
+      "prior_sd2": 1,
+      "prior_mean3": 0,
+      "prior_sd3": 1
     },
     {
       "id": "e6",
-      "from": "ix",
+      "from": "Gender:Method",
       "to": "Score",
       "type": "confirmatory",
       "rel_kind": "linear",
       "status": "pending",
       "label": "C",
       "prior_family": "normal",
+      "prior_scale": "raw",
       "prior_mean": -8,
-      "prior_sd": 2
+      "prior_sd": 2,
+      "prior_mean2": 0,
+      "prior_sd2": 1,
+      "prior_mean3": 0,
+      "prior_sd3": 1
     }
   ],
   "next_node": 6,

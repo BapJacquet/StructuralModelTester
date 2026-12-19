@@ -100,7 +100,7 @@ All actions return a list with at least `id`, `ok`, `action`, and usually `messa
 | `open_data` | `path` | CSV / Excel / RDS |
 | `add_node` | `label`, optional `kind` (`observed`), `observed_column` | |
 | `add_latent` | `label` | |
-| `add_interaction` | — | Adds × node |
+| `add_interaction` | — | Adds × node (renames to `A:B` once both ports are wired) |
 | `remove_node` | `id` or `node` | id or label |
 | `add_edge` | `from`, `to`, optional `type`, `level`, `to_port`, `to_level` | `type`: fixed / confirmatory / null / exploratory / measurement |
 | `remove_edge` | `id` | Edge id required |

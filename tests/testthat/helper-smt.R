@@ -25,6 +25,13 @@ smt_example_bundle <- function(id) {
   )
 }
 
+#' Current interaction node id (A:B after both ports are wired)
+smt_interaction_id <- function(st, which = 1L) {
+  ids <- st$nodes$id[st$nodes$node_kind == "interaction"]
+  testthat::expect_true(length(ids) >= which)
+  as.character(ids[[which]])
+}
+
 #' Text labels drawn via annotate()/geom_text (message plots, interaction deltas)
 smt_ggplot_text_labels <- function(p) {
   if (is.null(p) || !inherits(p, "ggplot")) return(character())

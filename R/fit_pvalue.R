@@ -312,7 +312,7 @@ abbreviate_lhs_display <- function(yname, abbrev_map = NULL) {
 
 #' Shortest unique prefixes for all equation variable labels in a fit
 #'
-#' Interaction display labels (`Voice×Surprising`) are excluded: they embed
+#' Interaction display labels (`Voice:Surprising`) are excluded: they embed
 #' factor names and would otherwise block those factors from abbreviating.
 #' @keywords internal
 equation_abbrev_map <- function(result = NULL, state = NULL) {
@@ -320,10 +320,7 @@ equation_abbrev_map <- function(result = NULL, state = NULL) {
   if (!is.null(state) && NROW(state$nodes)) {
     for (i in seq_len(nrow(state$nodes))) {
       id <- state$nodes$id[[i]]
-      if (is_interaction_node(state, id)) {
-        labs <- c(labs, tryCatch(lavaan_var_name(state, id), error = function(e) id))
-        next
-      }
+      if (is_interaction_node(state, id)) next
       labs <- c(labs, node_display_name(state, id))
       labs <- c(labs, tryCatch(lavaan_var_name(state, id), error = function(e) NA_character_))
     }
@@ -339,8 +336,9 @@ equation_abbrev_map <- function(result = NULL, state = NULL) {
     }
   }
   labs <- labs[!is.na(labs) & nzchar(labs) & labs != "(Intercept)"]
-  # Drop compound A×B labels if any leaked in from estimates / legacy state
+  # Drop compound A:B / legacy A×B labels if any leaked in from estimates
   labs <- labs[!grepl("\u00D7", labs, fixed = TRUE)]
+  labs <- labs[!grepl(":", labs, fixed = TRUE)]
   labs <- unique(labs)
   shortest_unique_prefixes(labs)
 }
@@ -435,7 +433,21 @@ smt_eq_math_line <- function(tex) {
   sprintf("<div class=\"smt-eq-line\">\\(%s\\)</div>", tex)
 }
 
-#' Abbreviated A×B plain label for tables (not MathJax)
+#' Split interaction level tag (`Female:I` or legacy `Female×I`)
+#' @keywords internal
+split_interaction_level_tag <- function(lv) {
+  lv <- as.character(lv %||% "")
+  if (!nzchar(lv)) return(character())
+  if (grepl(":", lv, fixed = TRUE)) {
+    return(strsplit(lv, ":", fixed = TRUE)[[1]])
+  }
+  if (grepl("\u00D7", lv, fixed = TRUE)) {
+    return(strsplit(lv, "\u00D7", fixed = TRUE)[[1]])
+  }
+  character()
+}
+
+#' Abbreviated A:B plain label for tables (not MathJax)
 #' @keywords internal
 pretty_interaction_term_html <- function(state, ix_id, level = NULL,
                                          abbrev_map = NULL) {
@@ -457,14 +469,12 @@ pretty_interaction_term_html <- function(state, ix_id, level = NULL,
   if (!is.null(level) && !is.na(level) && nzchar(as.character(level)) &&
         !is_poly_level(level)) {
     lv <- as.character(level)
-    if (grepl("\u00D7", lv, fixed = TRUE)) {
-      parts <- strsplit(lv, "\u00D7", fixed = TRUE)[[1]]
-      if (length(parts) >= 2L) {
-        lv_a <- parts[[1]]
-        lv_b <- paste(parts[-1], collapse = "\u00D7")
-      }
+    parts <- split_interaction_level_tag(lv)
+    if (length(parts) >= 2L) {
+      lv_a <- parts[[1]]
+      lv_b <- paste(parts[-1], collapse = ":")
     } else if (is.na(lv_a) && is.na(lv_b)) {
-      return(sprintf("%s\u00D7%s[%s]", a_abbr, b_abbr, lv))
+      return(sprintf("%s:%s[%s]", a_abbr, b_abbr, lv))
     }
   }
   fmt_side <- function(abbr, lv) {
@@ -474,22 +484,22 @@ pretty_interaction_term_html <- function(state, ix_id, level = NULL,
       abbr
     }
   }
-  paste0(fmt_side(a_abbr, lv_a), "\u00D7", fmt_side(b_abbr, lv_b))
+  paste0(fmt_side(a_abbr, lv_a), ":", fmt_side(b_abbr, lv_b))
 }
 
-#' Abbreviated A×B as LaTeX
+#' Abbreviated A:B as LaTeX
 #' @keywords internal
 pretty_interaction_term_tex <- function(state, ix_id, level = NULL,
                                         abbrev_map = NULL) {
   plain <- pretty_interaction_term_html(
     state, ix_id, level = level, abbrev_map = abbrev_map
   )
-  # plain is A×B or A[lv]×B[lv]
-  parts <- strsplit(plain, "\u00D7", fixed = TRUE)[[1]]
+  # plain is A:B or A[lv]:B[lv]
+  parts <- strsplit(plain, ":", fixed = TRUE)[[1]]
   if (length(parts) < 2L) return(latex_lhs_display(plain))
   paste(
     vapply(parts, latex_lhs_display, character(1)),
-    collapse = " \\times "
+    collapse = ":"
   )
 }
 
@@ -2511,14 +2521,14 @@ format_best_equations_latex <- function(result, state = NULL) {
   smt_eq_html_to_latex(html)
 }
 
-#' Short predictor label for an edge (e.g. methode, ecole[B], V×Su)
+#' Short predictor label for an edge (e.g. methode, ecole[B], V:Su)
 #' @keywords internal
 edge_predictor_label <- function(state, edge_id, abbrev_map = NULL) {
   idx <- match(edge_id, state$edges$id)
   if (is.na(idx)) return(edge_id)
   from_id <- state$edges$from[idx]
   if (is_interaction_node(state, from_id)) {
-    # Strip HTML-ish not needed; return plain text A×B
+    # Strip HTML-ish not needed; return plain text A:B
     html <- pretty_interaction_term_html(
       state, from_id,
       level = if ("level" %in% names(state$edges)) state$edges$level[idx] else NULL,
