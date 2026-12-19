@@ -2264,6 +2264,8 @@ body.smt-resizing-v * {
 
 .smt-welcome-modal {
   padding: 22px 22px 8px;
+  max-height: min(70vh, 760px);
+  overflow-y: auto;
 }
 
 .smt-welcome-hero {
