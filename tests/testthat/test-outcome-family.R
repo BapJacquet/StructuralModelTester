@@ -362,6 +362,25 @@ test_that("beta interaction overlay lines track response-scale points", {
   expect_true(all(ov$y < 0.12))
   expect_true(abs(mean(ov$y) - mean(y01)) < 0.05)
 
+  # Correction arrow must stay on logit response scale (not float to b≈0.24)
+  ad <- StructuralModelTester:::interaction_correction_arrow_df(
+    x, z01, y01,
+    beta_ix = 0.24, beta_x = -0.14, beta_z = 0.19,
+    x_is_binary = TRUE, link = "logit",
+    active_group = "Guidée", group_levels = c("Libre", "Guidée")
+  )
+  expect_false(is.null(ad))
+  expect_true(all(c(ad$y0, ad$y, ad$yend) < 0.05))
+  expect_true(all(c(ad$y0, ad$y, ad$yend) > 0))
+  # Identity link is the bug: ghost lands near β_z on the y-axis
+  ad_bad <- StructuralModelTester:::interaction_correction_arrow_df(
+    x, z01, y01,
+    beta_ix = 0.24, beta_x = -0.14, beta_z = 0.19,
+    x_is_binary = TRUE, link = "identity",
+    active_group = "Guidée", group_levels = c("Libre", "Guidée")
+  )
+  expect_true(ad_bad$y0 > 0.15)
+
   arrows <- StructuralModelTester:::interaction_correction_arrows_for_plot(
     st, ix, "Revision", NA_character_,
     x_id = "ForceArgument", z_id = "Condition",
@@ -371,8 +390,7 @@ test_that("beta interaction overlay lines track response-scale points", {
     active_group = "Guidée", group_levels = c("Libre", "Guidée"),
     y_binary = FALSE, y_family = "beta", fit = NULL
   )
-  # No structural ghost/× arrow on beta response-scale plots
-  expect_equal(length(arrows), 0L)
+  expect_gt(length(arrows), 0L)
 })
 
 test_that("beta interaction overlays use logit link, not identity", {

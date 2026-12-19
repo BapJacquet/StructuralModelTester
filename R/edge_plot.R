@@ -1989,18 +1989,17 @@ interaction_correction_arrows_for_plot <- function(state, ix_id, to_id, to_level
     y_family = y_family, y_binary = y_binary,
     state = state, to_id = to_id, fit = fit
   )
+  # Canvas βs are on the LP for beta / unit01* / binomial — never apply them
+  # with identity on the response-scale plot (that floats the ghost/arrow).
+  if (edge_plot_is_unit01_response(state, to_id, y_family, y_binary)) {
+    link <- "logit"
+  }
   if (exists("smt_debug", mode = "function")) {
     smt_debug(
       "ix arrow link=", link,
       " y_family=", y_family %||% "NULL",
       " fit=", paste(class(fit)[1:min(2L, length(class(fit)))], collapse="/")
     )
-  }
-  # Structural ghost + × arrow float on beta / unit01* response plots
-  # (canvas b is on the LP scale). Skip — simple slopes already show the ix.
-  if (identical(link, "logit") ||
-        edge_plot_is_unit01_response(state, to_id, y_family, y_binary)) {
-    return(list())
   }
 
   betas <- interaction_structural_betas(
